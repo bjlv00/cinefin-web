@@ -30,7 +30,12 @@
       preferredAudioLang: 'spa',
       subtitleMode: 'smart',
       preferredSubtitleLang: 'spa',
-      subtitleSize: 22
+      subtitleSize: 22,
+      elementumEnabled: false,
+      elementumUrl: '',
+      elementumUser: '',
+      elementumPass: '',
+      elementumFavorites: []
     };
   }
 
@@ -314,6 +319,101 @@
     },
     reportStart: (itemId, plan, ticks) => req('/Sessions/Playing', { method: 'POST', body: JSON.stringify({ ItemId: itemId, MediaSourceId: plan.source.Id, PlaySessionId: plan.playSessionId, PositionTicks: ticks }) }).catch(() => {}),
     reportProgress: (itemId, plan, ticks, paused) => req('/Sessions/Playing/Progress', { method: 'POST', body: JSON.stringify({ ItemId: itemId, MediaSourceId: plan.source.Id, PlaySessionId: plan.playSessionId, PositionTicks: ticks, IsPaused: paused }) }).catch(() => {}),
-    reportStopped: (itemId, plan, ticks) => req('/Sessions/Playing/Stopped', { method: 'POST', body: JSON.stringify({ ItemId: itemId, MediaSourceId: plan.source.Id, PlaySessionId: plan.playSessionId, PositionTicks: ticks }) }).catch(() => {})
+    reportStopped: (itemId, plan, ticks) => req('/Sessions/Playing/Stopped', { method: 'POST', body: JSON.stringify({ ItemId: itemId, MediaSourceId: plan.source.Id, PlaySessionId: plan.playSessionId, PositionTicks: ticks }) }).catch(() => {}),
+
+    // Local Home cache for instant startup
+    loadHomeCache() {
+      try {
+        const raw = localStorage.getItem('cinefin_home_cache_' + (state.userId || 'anon'));
+        return raw ? JSON.parse(raw) : null;
+      } catch { return null; }
+    },
+    saveHomeCache(feed) {
+      try { localStorage.setItem('cinefin_home_cache_' + (state.userId || 'anon'), JSON.stringify(feed)); } catch {}
+    },
+
+    // Local Elementum Favorites
+    isElementumFavorite: (type, tmdbId) => (state.elementumFavorites || []).some(f => f.type === type && f.tmdbId === tmdbId),
+    toggleElementumFavorite(item) {
+      const list = Array.isArray(state.elementumFavorites) ? [...state.elementumFavorites] : [];
+      const idx = list.findIndex(f => f.type === item.type && f.tmdbId === item.tmdbId);
+      let added;
+      if (idx >= 0) { list.splice(idx, 1); added = false; }
+      else { list.unshift(item); added = true; }
+      state.elementumFavorites = list; save();
+      return added;
+    },
+
+    // Optional standalone Elementum JSON API (0.1.120+, generic BYO-server, no bundled indexers)
+    elementumBase() { return normalizeUrl(state.elementumUrl); },
+    async elReq(path, opts = {}) {
+      const base = this.elementumBase();
+      if (!base) throw new Error('Elementum no configurado');
+      const headers = Object.assign({ Accept: 'application/json' }, opts.headers || {});
+      if (state.elementumUser || state.elementumPass) {
+        headers['Authorization'] = 'Basic ' + btoa(`${state.elementumUser}:${state.elementumPass}`);
+      }
+      if (opts.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
+      const res = await fetch(base + '/api' + path, Object.assign({}, opts, { headers }));
+      if (!res.ok) {
+        let msg = `HTTP ${res.status}`;
+        try { const j = await res.json(); msg = j?.error?.message || j?.error?.code || msg; } catch {}
+        throw new Error(msg);
+      }
+      if (res.status === 204) return null;
+      return res.json();
+    },
+    elParseItem(j, fallbackType) {
+      const id = j.tmdb_id || j.id;
+      const title = (j.title || j.name || '').trim();
+      if (!id || !title) return null;
+      const rawYear = j.year || (j.release_date || j.first_air_date || '').slice(0, 4);
+      const rawPoster = j.poster || j.poster_url || j.images?.poster || (j.poster_path ? (j.poster_path.startsWith('http') ? j.poster_path : 'https://image.tmdb.org/t/p/w342' + j.poster_path) : '');
+      const poster = rawPoster ? rawPoster.replace(/image\.tmdb\.org\/t\/p\/(original|w\d+)/, 'image.tmdb.org/t/p/w342') : '';
+      return {
+        tmdbId: id,
+        type: /show|tv/i.test(j.type || fallbackType) ? 'show' : 'movie',
+        title,
+        year: rawYear ? Number(rawYear) : null,
+        overview: j.overview || '',
+        rating: Number(j.rating || j.vote_average || 0) || null,
+        posterUrl: poster
+      };
+    },
+    elItems(data) { return Array.isArray(data) ? data : (data?.items || data?.results || data?.streams || []); },
+    elTest() { return this.elReq('/system/info'); },
+    async elList(media, list, lang = 'es') {
+      const fb = media === 'shows' ? 'show' : 'movie';
+      const data = await this.elReq(`/${media}/lists/${list}?page=1&limit=28&lang=${lang}`);
+      const seen = new Set();
+      return this.elItems(data).map(j => this.elParseItem(j, fb)).filter(x => x && !seen.has(`${x.type}-${x.tmdbId}`) && seen.add(`${x.type}-${x.tmdbId}`));
+    },
+    async elSearch(query, type, lang = 'es') {
+      const data = await this.elReq(`/search?query=${encodeURIComponent(query)}&type=${type}&page=1&limit=30&lang=${lang}`);
+      const seen = new Set();
+      return this.elItems(data).map(j => this.elParseItem(j, type)).filter(x => x && !seen.has(`${x.type}-${x.tmdbId}`) && seen.add(`${x.type}-${x.tmdbId}`));
+    },
+    async elShowSeasons(tmdbId, lang = 'es') {
+      const d = await this.elReq(`/shows/${tmdbId}?lang=${lang}`);
+      const nums = (d?.seasons || []).map(s => s.season_number || s.number).filter(n => n > 0);
+      return nums.length ? [...new Set(nums)].sort((a, b) => a - b) : [1];
+    },
+    async elSeasonEpisodes(tmdbId, season, lang = 'es') {
+      const d = await this.elReq(`/shows/${tmdbId}/seasons/${season}?lang=${lang}`);
+      return (d?.episodes || this.elItems(d)).map(e => ({ season, episode: e.episode_number || e.episode || e.number, title: e.title || e.name || `Ep. ${e.episode_number || ''}` })).filter(e => e.episode > 0);
+    },
+    async elStreams(type, tmdbId, season, episode) {
+      const path = type === 'show' ? `/shows/${tmdbId}/seasons/${season}/episodes/${episode}/streams` : `/movies/${tmdbId}/streams`;
+      return this.elItems(await this.elReq(path));
+    },
+    elStartPlayback: (payload) => API_EL_POST('/playback', payload),
+    elPollPlayback: function(id) { return this.elReq(`/playback/${id}`); },
+    elProgressPlayback: function(id, pos, dur, paused) { return this.elReq(`/playback/${id}/progress`, { method: 'POST', body: JSON.stringify({ position_s: pos, duration_s: dur, paused }) }); },
+    elStopPlayback: function(id) { return this.elReq(`/playback/${id}`, { method: 'DELETE' }).catch(() => {}); },
+    elTorrents: function() { return this.elReq('/torrents').then(d => this.elItems(d)); },
+    elPauseTorrent: function(hash) { return this.elReq(`/torrents/${hash}/pause`, { method: 'POST' }); },
+    elResumeTorrent: function(hash) { return this.elReq(`/torrents/${hash}/resume`, { method: 'POST' }); },
+    elDeleteTorrent: function(hash) { return this.elReq(`/torrents/${hash}?delete_files=false`, { method: 'DELETE' }); }
   };
+  function API_EL_POST(path, payload) { return window.CinefinAPI.elReq(path, { method: 'POST', body: JSON.stringify(payload) }); }
 })();

@@ -10,6 +10,7 @@
     catalog: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M18 4l2 4h-3l-2-4h-2l2 4h-3l-2-4H8l2 4H7L5 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V4h-4z"/></svg>',
     search: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zM9.5 14C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>',
     history: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.954 8.954 0 0 0 13 21a9 9 0 0 0 0-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z"/></svg>',
+    elementum: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM19 18H6c-2.21 0-4-1.79-4-4s1.79-4 4-4h.71C7.37 7.69 9.48 6 12 6c3.04 0 5.5 2.46 5.5 5.5v.5H19c1.66 0 3 1.34 3 3s-1.34 3-3 3z"/></svg>',
     settings: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.61l-1.92-3.32a.5.5 0 0 0-.59-.22l-2.39.96a7.02 7.02 0 0 0-1.62-.94l-.36-2.54a.49.49 0 0 0-.48-.41h-3.84a.49.49 0 0 0-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.5.5 0 0 0-.59.22L2.74 8.87a.5.5 0 0 0 .12.61l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.5.5 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"/></svg>'
   };
 
@@ -62,6 +63,9 @@
       ['search', t.navSearch, ICONS.search],
       ['history', t.navHistory, ICONS.history]
     ];
+    if (API.state.elementumEnabled && API.state.elementumUrl) {
+      tabs.push(['elementum', 'Elementum', ICONS.elementum]);
+    }
     return `<aside class="sidebar">
       <div class="brand" data-nav="home"><div class="brand-mark"></div><div class="brand-text">CINE<span>FIN</span></div></div>
       ${tabs.map(([id, label, icon]) => `<button class="nav-btn ${active === id ? 'active' : ''}" data-nav="${id}">${icon}<span class="nav-label">${esc(label)}</span></button>`).join('')}
@@ -145,6 +149,7 @@
       case 'person': renderPerson(view, route.id, route.personName); break;
       case 'history': renderHistory(view); break;
       case 'summary': renderSummary(view); break;
+      case 'elementum': renderElementum(view); break;
       case 'settings': renderSettings(view); break;
       default: renderHome(view);
     }
@@ -255,10 +260,52 @@
     draw();
   }
 
+  function extractAwards(item) {
+    const hay = `${(item.Tags || []).join(' ')} ${(item.Taglines || []).join(' ')} ${item.Overview || ''}`.toLowerCase();
+    if (!hay.trim()) return [];
+    const rules = [
+      ['Palma de Oro', ['palma de oro', "palme d'or", 'palme dor']],
+      ['León de Oro', ['león de oro', 'leon de oro', 'golden lion']],
+      ['Oso de Oro', ['oso de oro', 'golden bear']],
+      ['Concha de Oro', ['concha de oro', 'golden shell']],
+      ['Oscar', ['premio oscar', 'premios oscar', 'óscar', 'academy award', 'ganadora del oscar', 'ganador del oscar', 'oscar a la mejor', 'oscar al mejor']],
+      ['Goya', ['premio goya', 'premios goya', 'ganadora del goya', 'ganador del goya', 'goya a la mejor', 'goya al mejor']],
+      ['Globo de Oro', ['globo de oro', 'globos de oro', 'golden globe']],
+      ['BAFTA', ['bafta']],
+      ['César', ['premio césar', 'premios césar', 'cesar award']],
+      ['Cannes', ['festival de cannes', 'cannes']],
+      ['Venecia', ['festival de venecia', 'mostra de venecia', 'venice film festival']],
+      ['San Sebastián', ['festival de san sebastián', 'san sebastian', 'donostia']]
+    ];
+    const out = [];
+    for (const [label, pats] of rules) {
+      if (pats.some(p => hay.includes(p))) {
+        if (label === 'Cannes' && out.includes('Palma de Oro')) continue;
+        if (label === 'Venecia' && out.includes('León de Oro')) continue;
+        if (label === 'San Sebastián' && out.includes('Concha de Oro')) continue;
+        out.push(label);
+        if (out.length >= 4) break;
+      }
+    }
+    return out;
+  }
+
+  function applyCueSize(px) {
+    const clamped = Math.max(14, Math.min(36, px || 22));
+    let el = document.getElementById('cinefin-cue-size');
+    if (!el) {
+      el = document.createElement('style');
+      el.id = 'cinefin-cue-size';
+      document.head.appendChild(el);
+    }
+    el.textContent = `video::cue { font-size: ${clamped}px !important; }`;
+    return clamped;
+  }
+
   async function renderHome(view) {
     const t = T();
     try {
-      const d = await API.getHomeFeed();
+      let d = API.loadHomeCache();
       let heroIdx = 0;
 
       const heroHtml = () => {
@@ -325,7 +372,18 @@
           }, 9000);
         }
       };
-      paint();
+      if (d) {
+        paint();
+        API.getHomeFeed().then(fresh => {
+          d = fresh;
+          API.saveHomeCache(fresh);
+          if (route.name === 'home') { clearInterval(heroTimer); heroTimer = null; paint(); }
+        }).catch(() => {});
+      } else {
+        d = await API.getHomeFeed();
+        API.saveHomeCache(d);
+        paint();
+      }
     } catch (e) {
       view.innerHTML = `<div class="loader-wrap"><div>${esc(e.message)}</div><button class="btn primary" onclick="location.reload()">${esc(t.retry)}</button></div>`;
     }
@@ -516,6 +574,10 @@
               ${rt ? `<span class="rating-pill rt"><span class="tag">RT</span>${rt}%</span>` : ''}
               ${imdbId ? `<a class="rating-pill fa" target="_blank" rel="noopener" href="https://www.filmaffinity.com/es/search.php?stext=${encodeURIComponent(item.Name)}"><span class="tag">FA</span>↗</a>` : ''}
             </div>
+            ${(() => {
+              const aw = extractAwards(item);
+              return aw.length ? `<div class="chips wrap" style="gap:6px">${aw.map(a => `<span class="rating-pill fa" style="background:var(--accent-soft);color:var(--accent-focus)">★ ${esc(a)}</span>`).join('')}</div>` : '';
+            })()}
             ${directors.length ? `<div class="chips wrap" style="align-items:center"><span style="color:var(--text-muted);font-size:13px">${esc(t.directedBy)}</span>${directors.map(d => `<button class="chip" data-open-person="${esc(d.Id)}" data-person-name="${esc(d.Name)}">${esc(d.Name)}</button>`).join('')}</div>` : ''}
             <p class="detail-overview">${esc(item.Overview || '')}</p>
             ${(item.MediaSources?.length || 0) > 1 ? `<div><div class="eyebrow" style="margin-bottom:6px">${esc(t.version)}</div><div class="chips wrap">${item.MediaSources.map((s,i) => `<button class="chip ${i===0?'active':''}" data-src="${esc(s.Id)}">${esc([s.Container?.toUpperCase(), s.Size ? (s.Size/1073741824).toFixed(1)+' GB' : '', s.Name].filter(Boolean).join(' · '))}</button>`).join('')}</div></div>` : ''}
@@ -685,17 +747,40 @@
       </div>
 
       <div class="card-panel">
+        <div class="eyebrow">${API.state.lang==='en'?'ELEMENTUM (OPTIONAL)':'ELEMENTUM (OPCIONAL)'}</div>
+        <div style="font-size:13px;color:var(--text-sec)">${API.state.lang==='en'?'Separate tab from Jellyfin. Menu icon only appears when enabled with your own server URL. No indexers are bundled.':'Sección separada de Jellyfin. El icono del menú solo aparece si está activado y configurado con la URL de tu servidor. No incluye indexadores.'}</div>
+        <div class="chips wrap">
+          <button class="chip ${!st.elementumEnabled?'active':''}" data-el-en="0">${API.state.lang==='en'?'Disabled':'Desactivado'}</button>
+          <button class="chip ${st.elementumEnabled?'active':''}" data-el-en="1">${API.state.lang==='en'?'Enabled':'Activado'}</button>
+        </div>
+        ${st.elementumEnabled ? `
+          <div class="field"><label>URL (ej. http://192.168.1.10:65220)</label><input id="el-url" class="input" value="${esc(st.elementumUrl||'')}"></div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap">
+            <div class="field" style="flex:1;min-width:140px"><label>${API.state.lang==='en'?'User (opt.)':'Usuario (opc.)'}</label><input id="el-user" class="input" value="${esc(st.elementumUser||'')}"></div>
+            <div class="field" style="flex:1;min-width:140px"><label>${API.state.lang==='en'?'Password (opt.)':'Contraseña (opc.)'}</label><input id="el-pass" type="password" class="input" value="${esc(st.elementumPass||'')}"></div>
+          </div>
+          <div class="hero-actions">
+            <button class="btn primary" id="el-save">${API.state.lang==='en'?'Save':'Guardar'}</button>
+            <button class="btn" id="el-test">${API.state.lang==='en'?'Test connection':'Probar conexión'}</button>
+          </div>
+          <div id="el-status" style="font-size:12px;color:var(--accent-focus)"></div>
+        ` : ''}
+      </div>
+
+      <div class="card-panel">
         <div class="eyebrow">${esc(t.ssSection)}</div>
         <div class="hero-actions">
           <button class="btn" id="st-ss">${esc(t.activateSs)}</button>
           <button class="btn" id="st-sum">${esc(t.yearSummary)}</button>
+          <button class="btn" id="st-upd">${API.state.lang==='en'?'Check updates':'Buscar actualizaciones'}</button>
         </div>
+        <div id="st-upd-msg" style="font-size:12px;color:var(--text-sec)"></div>
       </div>
 
       <div class="card-panel">
         <div class="eyebrow">${esc(t.licenseSection)}</div>
         <div>GNU General Public License v3.0 (GPL-3.0)</div>
-        <div style="font-size:13px;color:var(--text-sec)">Cinefin Web v1.0.2 · Código fuente: <a href="https://github.com/bjlv00/cinefin-tv" target="_blank" rel="noopener">github.com/bjlv00/cinefin-tv</a></div>
+        <div style="font-size:13px;color:var(--text-sec)">Cinefin Web v1.1.0 · Código fuente: <a href="https://github.com/bjlv00/cinefin-web" target="_blank" rel="noopener">github.com/bjlv00/cinefin-web</a></div>
         <div style="font-size:12px;color:var(--text-muted)">Incluye hls.js (Apache 2.0). Cliente independiente no afiliado con Jellyfin.</div>
       </div>
     </div>`;
@@ -704,6 +789,39 @@
     view.querySelectorAll('[data-sw]').forEach(b => b.onclick = () => { API.switchProfile(st.profiles[Number(b.dataset.sw)]); go('home'); });
     view.querySelectorAll('[data-dp]').forEach(b => b.onclick = () => { API.updateSettings({ preferDirectPlay: b.dataset.dp === '1' }); renderSettings(view); });
     view.querySelectorAll('[data-br]').forEach(b => b.onclick = () => { API.updateSettings({ maxBitrateMbps: Number(b.dataset.br) }); renderSettings(view); });
+    view.querySelectorAll('[data-el-en]').forEach(b => b.onclick = () => { API.updateSettings({ elementumEnabled: b.dataset.elEn === '1' }); render(); });
+    document.getElementById('el-save')?.addEventListener('click', () => {
+      API.updateSettings({
+        elementumEnabled: true,
+        elementumUrl: document.getElementById('el-url').value.trim(),
+        elementumUser: document.getElementById('el-user').value.trim(),
+        elementumPass: document.getElementById('el-pass').value
+      });
+      render();
+      toast('Elementum guardado');
+    });
+    document.getElementById('el-test')?.addEventListener('click', async () => {
+      const msg = document.getElementById('el-status');
+      API.updateSettings({
+        elementumEnabled: true,
+        elementumUrl: document.getElementById('el-url').value.trim(),
+        elementumUser: document.getElementById('el-user').value.trim(),
+        elementumPass: document.getElementById('el-pass').value
+      });
+      try {
+        const info = await API.elTest();
+        msg.textContent = `OK · Elementum v${info.version} (${info.auth_required ? 'auth' : 'sin auth'})`;
+      } catch (e) { msg.textContent = 'Error: ' + e.message; }
+    });
+    document.getElementById('st-upd')?.addEventListener('click', async () => {
+      const msg = document.getElementById('st-upd-msg');
+      msg.textContent = API.state.lang==='en'?'Checking…':'Comprobando…';
+      try {
+        const r = await fetch('https://api.github.com/repos/bjlv00/cinefin-web/releases/latest').then(x => x.json());
+        const tag = r.tag_name || 'v1.1.0';
+        msg.innerHTML = `${API.state.lang==='en'?'Latest release':'Última versión'}: <strong>${esc(tag)}</strong> · <a href="${esc(r.html_url || 'https://github.com/bjlv00/cinefin-web/releases')}" target="_blank" rel="noopener">GitHub Releases</a>`;
+      } catch { msg.textContent = 'Error consultando GitHub'; }
+    });
     document.getElementById('st-add').onclick = () => { API.logout(false); render(); };
     document.getElementById('st-out').onclick = () => { API.logout(true); render(); };
     document.getElementById('st-ss').onclick = openScreensaver;
@@ -782,7 +900,8 @@
     const t = T();
     const startSec = fromStart ? 0 : Math.floor(((item.UserData?.PlaybackPositionTicks || 0) / 10000000));
     let forceTranscode = false, hudVis = true, showDiag = false, openPanel = null, hudTimeout = null;
-    let sleepTimer = null, sleepEnd = false, sleepLabel = 'Off';
+    let sleepTimer = null, sleepEnd = false, sleepLabel = 'Off', aspectMode = 'contain';
+    let subSize = applyCueSize(API.state.subtitleSize || 22);
     let plan = null;
     const speeds = [0.75, 1, 1.25, 1.5];
     const chapters = (item.Chapters || []).filter(c => typeof c.StartPositionTicks === 'number');
@@ -807,6 +926,7 @@
             <button class="btn" id="pl-subs">${esc(t.subtitles)}</button>
             ${chapters.length ? `<button class="btn" id="pl-chap">${esc(t.chapters)}</button>` : ''}
             <button class="btn" id="pl-speed">1x</button>
+            <button class="btn" id="pl-aspect">Fit</button>
             <button class="btn" id="pl-sleep">${esc(t.sleep)}: Off</button>
             <button class="btn" id="pl-fs">⛶</button>
           </div>
@@ -833,6 +953,11 @@
       if (openPanel === 'subs') {
         const tracks = plan?.subs || [];
         html = `<div class="player-diag" style="top:auto;bottom:130px"><div class="eyebrow">${esc(t.subtitles.toUpperCase())}</div>
+          <div style="display:flex;gap:6px;align-items:center">
+            <button class="btn" id="pl-sub-dec">A-</button>
+            <span id="pl-sub-val" style="min-width:46px;text-align:center;color:var(--accent-focus);font-weight:700">${subSize}px</span>
+            <button class="btn" id="pl-sub-inc">A+</button>
+          </div>
           <button class="btn" data-sub-idx="-1">Off</button>
           ${tracks.map((s, i) => `<button class="btn" data-sub-idx="${i}">${esc(s.label)}</button>`).join('')}
         </div>`;
@@ -846,6 +971,14 @@
         </div>`;
       }
       slot.innerHTML = html;
+      slot.querySelector('#pl-sub-dec')?.addEventListener('click', () => {
+        subSize = applyCueSize(subSize - 2); API.updateSettings({ subtitleSize: subSize });
+        const v = document.getElementById('pl-sub-val'); if (v) v.textContent = `${subSize}px`; bump();
+      });
+      slot.querySelector('#pl-sub-inc')?.addEventListener('click', () => {
+        subSize = applyCueSize(subSize + 2); API.updateSettings({ subtitleSize: subSize });
+        const v = document.getElementById('pl-sub-val'); if (v) v.textContent = `${subSize}px`; bump();
+      });
       slot.querySelectorAll('[data-sub-idx]').forEach(b => b.onclick = () => {
         const idx = Number(b.dataset.subIdx);
         for (let i = 0; i < vid.textTracks.length; i++) vid.textTracks[i].mode = (i === idx ? 'showing' : 'disabled');
@@ -869,11 +1002,17 @@
       clearInterval(activeProgressTimer);
       clearTimeout(hudTimeout);
       clearTimeout(sleepTimer);
+      document.removeEventListener('visibilitychange', onVisChange);
+      window.removeEventListener('pagehide', onPageHide);
       if (plan) API.reportStopped(item.Id, plan, Math.floor((vid.currentTime || 0) * 10000000));
       if (activeHls) { activeHls.destroy(); activeHls = null; }
       window.removeEventListener('keydown', onKey);
       modalRoot.innerHTML = '';
     };
+    const onVisChange = () => { if (document.hidden && !vid.paused) cleanup(); };
+    const onPageHide = () => cleanup();
+    document.addEventListener('visibilitychange', onVisChange);
+    window.addEventListener('pagehide', onPageHide);
 
     const onKey = (e) => {
       if (e.key === 'Escape') {
@@ -971,6 +1110,12 @@
       document.getElementById('pl-speed').textContent = `${speeds[i]}x`;
       bump();
     };
+    document.getElementById('pl-aspect').onclick = () => {
+      aspectMode = aspectMode === 'contain' ? 'fill' : aspectMode === 'fill' ? 'cover' : 'contain';
+      vid.style.objectFit = aspectMode;
+      document.getElementById('pl-aspect').textContent = aspectMode === 'contain' ? 'Fit' : aspectMode === 'fill' ? 'Fill' : 'Zoom';
+      bump();
+    };
     document.getElementById('pl-fs').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.getElementById('pl-root')?.requestFullscreen?.();
     document.getElementById('pl-info').onclick = () => { showDiag = !showDiag; drawDiag(); bump(); };
     document.getElementById('pl-mode').onclick = () => { forceTranscode = !forceTranscode; loadStream(); };
@@ -998,6 +1143,223 @@
     };
     const timer = setInterval(() => { idx = (idx + 1) % items.length; draw(); }, 12000);
     draw();
+  }
+
+  // ---- Optional standalone Elementum section (separate from Jellyfin) ----
+  function renderElementum(view) {
+    const lang = API.state.lang === 'en' ? 'en' : 'es';
+    let tab = 'discover', filter = 'movies_popular', searchType = 'movie', query = '';
+    let listItems = [], queueTimer = null;
+
+    const cardHtml = (m) => `<div class="poster-card" data-el-idx="${esc(m._i)}">
+      <div class="poster-frame">
+        ${m.posterUrl ? `<img loading="lazy" src="${esc(m.posterUrl)}" alt="${esc(m.title)}">` : `<div class="poster-placeholder">${esc(m.title)}</div>`}
+      </div>
+      <div class="card-title">${esc(m.title)}</div>
+      <div class="card-meta"><span>${m.year || ''}</span>${m.rating ? `<span class="rating-star">★ ${m.rating.toFixed(1)}</span>` : ''}</div>
+    </div>`;
+
+    const openElDetail = async (item) => {
+      let seasons = [], episodes = [], curS = 1, curE = 1;
+      const drawModal = (streams = null, loading = false, err = '') => {
+        const isFav = API.isElementumFavorite(item.type, item.tmdbId);
+        modalRoot.innerHTML = `<div class="overlay" id="el-ov"><div class="modal" onclick="event.stopPropagation()">
+          <div style="display:flex;gap:16px;align-items:flex-start">
+            ${item.posterUrl ? `<img src="${esc(item.posterUrl)}" style="width:88px;aspect-ratio:2/3;object-fit:cover;border-radius:6px">` : ''}
+            <div style="flex:1;min-width:0">
+              <h2 style="margin:0">${esc(item.title)}</h2>
+              <div style="font-size:13px;color:var(--text-sec);margin:4px 0">${[item.year, item.rating ? '★ ' + item.rating.toFixed(1) : ''].filter(Boolean).join(' · ')}</div>
+              <div style="font-size:13px;color:var(--text-sec)">${esc((item.overview || '').slice(0, 260))}</div>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:8px">
+              <button class="btn" id="el-close">✕</button>
+              <button class="btn ${isFav?'primary':''}" id="el-fav">${isFav ? '♥ Favorito' : '♡ Favorito'}</button>
+            </div>
+          </div>
+          ${seasons.length ? `<div class="chips">${seasons.map(sn => `<button class="chip ${sn===curS?'active':''}" data-es="${sn}">T${sn}</button>`).join('')}</div>` : ''}
+          ${episodes.length ? `<div class="chips">${episodes.map(ep => `<button class="chip ${ep.episode===curE?'active':''}" data-ee="${ep.episode}">E${ep.episode} · ${esc(ep.title.slice(0,18))}</button>`).join('')}</div>` : ''}
+          <div class="eyebrow">${lang==='en'?'AVAILABLE STREAMS':'FUENTES DISPONIBLES'}</div>
+          ${loading ? loaderHtml(lang==='en'?'Querying Elementum…':'Consultando Elementum…') : err ? `<div class="error-text">${esc(err)}</div>` : !streams?.length ? `<div style="color:var(--text-sec)">${lang==='en'?'No streams returned.':'Sin fuentes.'}</div>` : `<div style="display:flex;flex-direction:column;gap:8px">${streams.map((st, idx) => `<button class="btn" data-st="${idx}" style="justify-content:space-between;text-align:left;white-space:normal">
+            <span style="flex:1;min-width:0"><strong>${esc(st.name || 'Stream')}</strong><br><small style="color:var(--accent)">${esc([st.resolution, st.rip, st.codec, st.audio, st.language, st.provider].filter(Boolean).join(' · '))}</small></span>
+            <span style="font-size:12px;color:var(--text-sec)">${st.size_bytes ? (st.size_bytes/1073741824).toFixed(2)+' GB' : ''}<br>S:${st.seeds||0} P:${st.peers||0}</span>
+          </button>`).join('')}</div>`}
+        </div></div>`;
+        document.getElementById('el-ov').onclick = () => modalRoot.innerHTML = '';
+        document.getElementById('el-close').onclick = () => modalRoot.innerHTML = '';
+        document.getElementById('el-fav').onclick = () => { API.toggleElementumFavorite(item); drawModal(streams, loading, err); if (tab === 'favorites') paint(); };
+        modalRoot.querySelectorAll('[data-es]').forEach(b => b.onclick = async () => {
+          curS = Number(b.dataset.es);
+          episodes = await API.elSeasonEpisodes(item.tmdbId, curS, lang).catch(() => []);
+          curE = episodes[0]?.episode || 1;
+          fetchStreams();
+        });
+        modalRoot.querySelectorAll('[data-ee]').forEach(b => b.onclick = () => { curE = Number(b.dataset.ee); fetchStreams(); });
+        modalRoot.querySelectorAll('[data-st]').forEach(b => b.onclick = () => {
+          const st = streams[Number(b.dataset.st)];
+          if (st?.uri) openElementumPlayer(item, st.uri, curS, curE);
+        });
+      };
+      const fetchStreams = async () => {
+        drawModal(null, true);
+        try {
+          const streams = await API.elStreams(item.type, item.tmdbId, curS, curE);
+          drawModal(streams, false);
+        } catch (e) { drawModal([], false, e.message); }
+      };
+      if (item.type === 'show') {
+        drawModal(null, true);
+        seasons = await API.elShowSeasons(item.tmdbId, lang).catch(() => [1]);
+        curS = seasons[0] || 1;
+        episodes = await API.elSeasonEpisodes(item.tmdbId, curS, lang).catch(() => []);
+        curE = episodes[0]?.episode || 1;
+      }
+      fetchStreams();
+    };
+
+    const paint = async (bodyHtml = null) => {
+      clearInterval(queueTimer);
+      view.innerHTML = `<div class="page-pad" style="display:flex;flex-direction:column;gap:14px">
+        <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:14px;flex-wrap:wrap">
+          <div><div class="eyebrow">${lang==='en'?'EXTERNAL SERVER':'SERVIDOR EXTERNO'}</div><h1 style="margin:4px 0 0">Elementum</h1></div>
+          <div class="chips wrap">
+            <button class="chip ${tab==='discover'?'active':''}" data-etab="discover">${lang==='en'?'Discover':'Descubrir'}</button>
+            <button class="chip ${tab==='search'?'active':''}" data-etab="search">${lang==='en'?'Search':'Buscar'}</button>
+            <button class="chip ${tab==='favorites'?'active':''}" data-etab="favorites">${lang==='en'?'Favorites':'Favoritos'}</button>
+            <button class="chip ${tab==='queue'?'active':''}" data-etab="queue">${lang==='en'?'Queue':'Cola'}</button>
+          </div>
+        </div>
+        <div id="el-body">${bodyHtml ?? loaderHtml()}</div>
+      </div>`;
+      view.querySelectorAll('[data-etab]').forEach(b => b.onclick = () => { tab = b.dataset.etab; loadTab(); });
+
+      const body = document.getElementById('el-body');
+      if (tab === 'discover' && bodyHtml === null) {
+        const filters = [['movies_popular','Películas populares'],['movies_trending','Tendencias'],['movies_top','Mejor valoradas'],['shows_popular','Series populares'],['shows_on_air','En emisión']];
+        const [media, list] = filter === 'movies_trending' ? ['movies','trending'] : filter === 'movies_top' ? ['movies','top_rated'] : filter === 'shows_popular' ? ['shows','popular'] : filter === 'shows_on_air' ? ['shows','on_the_air'] : ['movies','popular'];
+        try {
+          listItems = (await API.elList(media, list, lang)).map((x, i) => Object.assign({}, x, { _i: i }));
+          body.innerHTML = `<div class="chips wrap" style="margin-bottom:12px">${filters.map(([k,l]) => `<button class="chip ${filter===k?'active':''}" data-ef="${k}">${l}</button>`).join('')}</div><div class="grid" style="padding:0">${listItems.map(cardHtml).join('')}</div>`;
+          body.querySelectorAll('[data-ef]').forEach(b => b.onclick = () => { filter = b.dataset.ef; paint(); });
+          body.querySelectorAll('[data-el-idx]').forEach(el => el.onclick = () => openElDetail(listItems[Number(el.dataset.elIdx)]));
+        } catch (e) { body.innerHTML = `<div class="error-text">${esc(e.message)}</div>`; }
+      } else if (tab === 'search') {
+        body.innerHTML = `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px">
+          <input id="el-q" class="input" style="flex:1;min-width:200px" value="${esc(query)}" placeholder="${lang==='en'?'Search title…':'Buscar título…'}">
+          <button class="chip ${searchType==='movie'?'active':''}" data-et="movie">Películas</button>
+          <button class="chip ${searchType==='show'?'active':''}" data-et="show">Series</button>
+          <button class="btn primary" id="el-go">${lang==='en'?'Search':'Buscar'}</button>
+        </div><div id="el-res" class="grid" style="padding:0">${listItems.map(cardHtml).join('')}</div>`;
+        const doS = async () => {
+          query = document.getElementById('el-q').value.trim();
+          if (query.length < 2) return;
+          document.getElementById('el-res').innerHTML = loaderHtml();
+          try {
+            listItems = (await API.elSearch(query, searchType, lang)).map((x, i) => Object.assign({}, x, { _i: i }));
+            document.getElementById('el-res').innerHTML = listItems.map(cardHtml).join('');
+            document.getElementById('el-res').querySelectorAll('[data-el-idx]').forEach(el => el.onclick = () => openElDetail(listItems[Number(el.dataset.elIdx)]));
+          } catch (e) { document.getElementById('el-res').innerHTML = `<div class="error-text">${esc(e.message)}</div>`; }
+        };
+        document.getElementById('el-go').onclick = doS;
+        document.getElementById('el-q').onkeydown = e => { if (e.key === 'Enter') doS(); };
+        body.querySelectorAll('[data-et]').forEach(b => b.onclick = () => { searchType = b.dataset.et; paint(''); doS(); });
+        document.getElementById('el-res').querySelectorAll('[data-el-idx]').forEach(el => el.onclick = () => openElDetail(listItems[Number(el.dataset.elIdx)]));
+      } else if (tab === 'favorites') {
+        listItems = (API.state.elementumFavorites || []).map((x, i) => Object.assign({}, x, { _i: i }));
+        body.innerHTML = listItems.length ? `<div class="grid" style="padding:0">${listItems.map(cardHtml).join('')}</div>` : `<div style="color:var(--text-sec)">${lang==='en'?'No Elementum favorites yet.':'Aún no tienes favoritos en Elementum.'}</div>`;
+        body.querySelectorAll('[data-el-idx]').forEach(el => el.onclick = () => openElDetail(listItems[Number(el.dataset.elIdx)]));
+      } else if (tab === 'queue') {
+        const loadQ = async () => {
+          try {
+            const list = await API.elTorrents();
+            body.innerHTML = list.length ? `<div style="display:flex;flex-direction:column;gap:10px">${list.map(t => {
+              const p = t.progress <= 1 && t.progress > 0 ? t.progress * 100 : (t.progress || 0);
+              const h = t.info_hash || t.id;
+              const paused = /pause/i.test(t.status || t.state || '');
+              return `<div class="card-panel" style="max-width:none"><div style="display:flex;justify-content:space-between"><strong>${esc(t.name)}</strong><span style="color:var(--accent)">${p.toFixed(1)}%</span></div>
+                <div class="bar-track"><div class="bar-fill" style="width:${Math.min(100,p)}%"></div></div>
+                <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;font-size:12px;color:var(--text-sec)">
+                  <span>S:${t.seeds||0} P:${t.peers||0}</span>
+                  <div style="display:flex;gap:8px"><button class="btn" data-tp="${esc(h)}" data-act="${paused?'resume':'pause'}">${paused?'Reanudar':'Pausar'}</button><button class="btn" data-tp="${esc(h)}" data-act="del">Eliminar</button></div>
+                </div></div>`;
+            }).join('')}</div>` : `<div style="color:var(--text-sec)">Cola vacía.</div>`;
+            body.querySelectorAll('[data-tp]').forEach(b => b.onclick = async () => {
+              const h = b.dataset.tp, a = b.dataset.act;
+              if (a === 'pause') await API.elPauseTorrent(h).catch(()=>{});
+              else if (a === 'resume') await API.elResumeTorrent(h).catch(()=>{});
+              else await API.elDeleteTorrent(h).catch(()=>{});
+              loadQ();
+            });
+          } catch (e) { body.innerHTML = `<div class="error-text">${esc(e.message)}</div>`; }
+        };
+        loadQ();
+        queueTimer = setInterval(() => { if (route.name === 'elementum' && tab === 'queue') loadQ(); else clearInterval(queueTimer); }, 4000);
+      }
+    };
+    const loadTab = () => { if (tab === 'search') paint(''); else paint(null); };
+    loadTab();
+  }
+
+  async function openElementumPlayer(item, uri, season, episode) {
+    let sid = null, pollTimer = null, progTimer = null, subSize = applyCueSize(API.state.subtitleSize || 22), aspectMode = 'contain';
+    modalRoot.innerHTML = `<div class="player-overlay" id="elp-root">
+      <video id="elp-vid" playsinline controls style="display:none;width:100%;height:100%"></video>
+      <div id="elp-load" class="loader-wrap" style="position:fixed;inset:0;z-index:205">${reelSvg(56)}<div id="elp-msg">Resolviendo metadatos…</div><button class="btn" id="elp-cancel">← Salir</button></div>
+      <div id="elp-bar" style="position:fixed;top:14px;right:14px;z-index:215;display:none;gap:8px;align-items:center">
+        <button class="btn" id="elp-sub-dec">A-</button><button class="btn" id="elp-sub-inc">A+</button>
+        <button class="btn" id="elp-asp">Fit</button>
+        <button class="btn" id="elp-exit">← Salir</button>
+      </div>
+    </div>`;
+    const vid = document.getElementById('elp-vid');
+    const cleanup = () => {
+      clearInterval(pollTimer); clearInterval(progTimer);
+      window.removeEventListener('pagehide', cleanup);
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('keydown', onK);
+      if (sid) API.elStopPlayback(sid);
+      modalRoot.innerHTML = '';
+    };
+    const onVis = () => { if (document.hidden) cleanup(); };
+    const onK = (e) => { if (e.key === 'Escape') cleanup(); };
+    window.addEventListener('pagehide', cleanup);
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('keydown', onK);
+    document.getElementById('elp-cancel').onclick = cleanup;
+    document.getElementById('elp-exit').onclick = cleanup;
+    document.getElementById('elp-sub-dec').onclick = () => { subSize = applyCueSize(subSize - 2); API.updateSettings({ subtitleSize: subSize }); };
+    document.getElementById('elp-sub-inc').onclick = () => { subSize = applyCueSize(subSize + 2); API.updateSettings({ subtitleSize: subSize }); };
+    document.getElementById('elp-asp').onclick = () => {
+      aspectMode = aspectMode === 'contain' ? 'fill' : aspectMode === 'fill' ? 'cover' : 'contain';
+      vid.style.objectFit = aspectMode;
+      document.getElementById('elp-asp').textContent = aspectMode === 'contain' ? 'Fit' : aspectMode === 'fill' ? 'Fill' : 'Zoom';
+    };
+
+    try {
+      const s = await API.elStartPlayback({ uri, type: item.type === 'show' ? 'episode' : 'movie', tmdb_id: item.tmdbId, season, episode });
+      sid = s.id;
+      const poll = async () => {
+        try {
+          const cur = await API.elPollPlayback(sid);
+          const msg = document.getElementById('elp-msg');
+          if (cur.state === 'buffering' && msg) msg.textContent = `Buffer ${Math.round(cur.buffer_progress||0)}% · S:${cur.seeds||0} P:${cur.peers||0}`;
+          else if (cur.state === 'ready' && cur.stream_url) {
+            clearInterval(pollTimer);
+            const url = /^https?:\/\//.test(cur.stream_url) ? cur.stream_url : API.elementumBase() + cur.stream_url;
+            document.getElementById('elp-load').style.display = 'none';
+            document.getElementById('elp-bar').style.display = 'flex';
+            vid.style.display = 'block';
+            vid.src = url;
+            if (cur.resume_s > 5) vid.currentTime = cur.resume_s;
+            vid.play().catch(()=>{});
+            progTimer = setInterval(() => {
+              if (sid) API.elProgressPlayback(sid, vid.currentTime || 0, vid.duration || 0, vid.paused).catch(()=>{});
+            }, 10000);
+          } else if (cur.state === 'error') { clearInterval(pollTimer); if (msg) msg.textContent = cur.error || 'Error'; }
+        } catch {}
+      };
+      pollTimer = setInterval(poll, 1000);
+      poll();
+    } catch (e) { document.getElementById('elp-msg').textContent = e.message; }
   }
 
   render();
