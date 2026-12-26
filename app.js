@@ -780,7 +780,7 @@
       <div class="card-panel">
         <div class="eyebrow">${esc(t.licenseSection)}</div>
         <div>GNU General Public License v3.0 (GPL-3.0)</div>
-        <div style="font-size:13px;color:var(--text-sec)">Cinefin Web v1.1.0 · Código fuente: <a href="https://github.com/bjlv00/cinefin-web" target="_blank" rel="noopener">github.com/bjlv00/cinefin-web</a></div>
+        <div style="font-size:13px;color:var(--text-sec)">Cinefin Web v1.1.1 · Código fuente: <a href="https://github.com/bjlv00/cinefin-web" target="_blank" rel="noopener">github.com/bjlv00/cinefin-web</a></div>
         <div style="font-size:12px;color:var(--text-muted)">Incluye hls.js (Apache 2.0). Cliente independiente no afiliado con Jellyfin.</div>
       </div>
     </div>`;
@@ -818,7 +818,7 @@
       msg.textContent = API.state.lang==='en'?'Checking…':'Comprobando…';
       try {
         const r = await fetch('https://api.github.com/repos/bjlv00/cinefin-web/releases/latest').then(x => x.json());
-        const tag = r.tag_name || 'v1.1.0';
+        const tag = r.tag_name || 'v1.1.1';
         msg.innerHTML = `${API.state.lang==='en'?'Latest release':'Última versión'}: <strong>${esc(tag)}</strong> · <a href="${esc(r.html_url || 'https://github.com/bjlv00/cinefin-web/releases')}" target="_blank" rel="noopener">GitHub Releases</a>`;
       } catch { msg.textContent = 'Error consultando GitHub'; }
     });
@@ -1149,7 +1149,90 @@
   function renderElementum(view) {
     const lang = API.state.lang === 'en' ? 'en' : 'es';
     let tab = 'discover', filter = 'movies_popular', searchType = 'movie', query = '';
-    let listItems = [], queueTimer = null;
+    let listItems = [], queueTimer = null, scrollObserver = null;
+    let curPage = 1, totalPages = 0, hasMore = false, loadingMore = false, reqGen = 0;
+
+    const disconnectScroll = () => {
+      if (scrollObserver) { scrollObserver.disconnect(); scrollObserver = null; }
+    };
+
+    const appendCards = (gridEl, newItems) => {
+      if (!gridEl || !newItems.length) return;
+      const frag = document.createDocumentFragment();
+      newItems.forEach(item => {
+        const tmp = document.createElement('div');
+        tmp.innerHTML = cardHtml(item);
+        const card = tmp.firstElementChild;
+        if (card) {
+          card.onclick = () => openElDetail(listItems[Number(card.dataset.elIdx)]);
+          frag.appendChild(card);
+        }
+      });
+      gridEl.appendChild(frag);
+    };
+
+    const bindInfiniteScroll = (gridId, sentinelId, fetchNextPage) => {
+      disconnectScroll();
+      const sentinel = document.getElementById(sentinelId);
+      const gridEl = document.getElementById(gridId);
+      if (!sentinel || !gridEl) return;
+
+      const updateFooter = () => {
+        if (!document.body.contains(sentinel)) { disconnectScroll(); return; }
+        if (loadingMore) {
+          sentinel.innerHTML = loaderHtml(lang === 'en' ? `Loading page ${curPage + 1}…` : `Cargando página ${curPage + 1}…`);
+        } else if (hasMore) {
+          sentinel.innerHTML = `<button class="btn" id="${sentinelId}-more">${lang === 'en' ? 'Load more' : 'Cargar más'}</button>`;
+          const btn = document.getElementById(`${sentinelId}-more`);
+          if (btn) btn.onclick = () => loadNext();
+        } else if (totalPages > 1 && listItems.length) {
+          sentinel.innerHTML = `<span style="font-size:12px;color:var(--text-muted)">${lang === 'en' ? `Page ${curPage} of ${totalPages} · ${listItems.length} titles` : `Página ${curPage} de ${totalPages} · ${listItems.length} títulos`}</span>`;
+        } else {
+          sentinel.innerHTML = '';
+        }
+      };
+
+      const loadNext = async () => {
+        if (!hasMore || loadingMore || route.name !== 'elementum') return;
+        const gen = reqGen;
+        loadingMore = true;
+        updateFooter();
+        try {
+          const res = await fetchNextPage(curPage + 1);
+          if (gen !== reqGen || !document.body.contains(gridEl)) return;
+          const existing = new Set(listItems.map(x => `${x.type}-${x.tmdbId}`));
+          const added = res.items.filter(x => {
+            const k = `${x.type}-${x.tmdbId}`;
+            if (existing.has(k)) return false;
+            existing.add(k);
+            return true;
+          }).map(x => {
+            const obj = Object.assign({}, x, { _i: listItems.length });
+            listItems.push(obj);
+            return obj;
+          });
+          curPage = res.page;
+          totalPages = res.totalPages;
+          hasMore = res.hasMore && added.length > 0;
+          appendCards(gridEl, added);
+        } catch (_) {
+          if (gen === reqGen) hasMore = false;
+        } finally {
+          if (gen === reqGen) {
+            loadingMore = false;
+            updateFooter();
+          }
+        }
+      };
+
+      updateFooter();
+      if ('IntersectionObserver' in window && hasMore) {
+        scrollObserver = new IntersectionObserver((entries) => {
+          if (entries.some(e => e.isIntersecting)) loadNext();
+        }, { rootMargin: '420px 0px' });
+        scrollObserver.observe(sentinel);
+      }
+    };
 
     const cardHtml = (m) => `<div class="poster-card" data-el-idx="${esc(m._i)}">
       <div class="poster-frame">
@@ -1218,6 +1301,7 @@
 
     const paint = async (bodyHtml = null) => {
       clearInterval(queueTimer);
+      disconnectScroll();
       view.innerHTML = `<div class="page-pad" style="display:flex;flex-direction:column;gap:14px">
         <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:14px;flex-wrap:wrap">
           <div><div class="eyebrow">${lang==='en'?'EXTERNAL SERVER':'SERVIDOR EXTERNO'}</div><h1 style="margin:4px 0 0">Elementum</h1></div>
@@ -1236,33 +1320,48 @@
       if (tab === 'discover' && bodyHtml === null) {
         const filters = [['movies_popular','Películas populares'],['movies_trending','Tendencias'],['movies_top','Mejor valoradas'],['shows_popular','Series populares'],['shows_on_air','En emisión']];
         const [media, list] = filter === 'movies_trending' ? ['movies','trending'] : filter === 'movies_top' ? ['movies','top_rated'] : filter === 'shows_popular' ? ['shows','popular'] : filter === 'shows_on_air' ? ['shows','on_the_air'] : ['movies','popular'];
+        const gen = ++reqGen;
+        curPage = 1; totalPages = 0; hasMore = false; loadingMore = false;
         try {
-          listItems = (await API.elList(media, list, lang)).map((x, i) => Object.assign({}, x, { _i: i }));
-          body.innerHTML = `<div class="chips wrap" style="margin-bottom:12px">${filters.map(([k,l]) => `<button class="chip ${filter===k?'active':''}" data-ef="${k}">${l}</button>`).join('')}</div><div class="grid" style="padding:0">${listItems.map(cardHtml).join('')}</div>`;
+          const pageRes = await API.elListPage(media, list, lang, 1);
+          if (gen !== reqGen || route.name !== 'elementum') return;
+          listItems = pageRes.items.map((x, i) => Object.assign({}, x, { _i: i }));
+          curPage = pageRes.page; totalPages = pageRes.totalPages; hasMore = pageRes.hasMore;
+          body.innerHTML = `<div class="chips wrap" style="margin-bottom:12px">${filters.map(([k,l]) => `<button class="chip ${filter===k?'active':''}" data-ef="${k}">${l}</button>`).join('')}</div><div id="el-grid" class="grid" style="padding:0">${listItems.map(cardHtml).join('')}</div><div id="el-sentinel" style="display:flex;justify-content:center;padding:24px 0"></div>`;
           body.querySelectorAll('[data-ef]').forEach(b => b.onclick = () => { filter = b.dataset.ef; paint(); });
           body.querySelectorAll('[data-el-idx]').forEach(el => el.onclick = () => openElDetail(listItems[Number(el.dataset.elIdx)]));
-        } catch (e) { body.innerHTML = `<div class="error-text">${esc(e.message)}</div>`; }
+          bindInfiniteScroll('el-grid', 'el-sentinel', (p) => API.elListPage(media, list, lang, p));
+        } catch (e) { if (gen === reqGen) body.innerHTML = `<div class="error-text">${esc(e.message)}</div>`; }
       } else if (tab === 'search') {
         body.innerHTML = `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px">
           <input id="el-q" class="input" style="flex:1;min-width:200px" value="${esc(query)}" placeholder="${lang==='en'?'Search title…':'Buscar título…'}">
           <button class="chip ${searchType==='movie'?'active':''}" data-et="movie">Películas</button>
           <button class="chip ${searchType==='show'?'active':''}" data-et="show">Series</button>
           <button class="btn primary" id="el-go">${lang==='en'?'Search':'Buscar'}</button>
-        </div><div id="el-res" class="grid" style="padding:0">${listItems.map(cardHtml).join('')}</div>`;
+        </div><div id="el-res" class="grid" style="padding:0">${listItems.map(cardHtml).join('')}</div><div id="el-s-sentinel" style="display:flex;justify-content:center;padding:24px 0"></div>`;
         const doS = async () => {
           query = document.getElementById('el-q').value.trim();
           if (query.length < 2) return;
+          const gen = ++reqGen;
+          curPage = 1; totalPages = 0; hasMore = false; loadingMore = false;
+          disconnectScroll();
           document.getElementById('el-res').innerHTML = loaderHtml();
+          document.getElementById('el-s-sentinel').innerHTML = '';
           try {
-            listItems = (await API.elSearch(query, searchType, lang)).map((x, i) => Object.assign({}, x, { _i: i }));
+            const pageRes = await API.elSearchPage(query, searchType, lang, 1);
+            if (gen !== reqGen || route.name !== 'elementum') return;
+            listItems = pageRes.items.map((x, i) => Object.assign({}, x, { _i: i }));
+            curPage = pageRes.page; totalPages = pageRes.totalPages; hasMore = pageRes.hasMore;
             document.getElementById('el-res').innerHTML = listItems.map(cardHtml).join('');
             document.getElementById('el-res').querySelectorAll('[data-el-idx]').forEach(el => el.onclick = () => openElDetail(listItems[Number(el.dataset.elIdx)]));
-          } catch (e) { document.getElementById('el-res').innerHTML = `<div class="error-text">${esc(e.message)}</div>`; }
+            bindInfiniteScroll('el-res', 'el-s-sentinel', (p) => API.elSearchPage(query, searchType, lang, p));
+          } catch (e) { if (gen === reqGen) document.getElementById('el-res').innerHTML = `<div class="error-text">${esc(e.message)}</div>`; }
         };
         document.getElementById('el-go').onclick = doS;
         document.getElementById('el-q').onkeydown = e => { if (e.key === 'Enter') doS(); };
         body.querySelectorAll('[data-et]').forEach(b => b.onclick = () => { searchType = b.dataset.et; paint(''); doS(); });
         document.getElementById('el-res').querySelectorAll('[data-el-idx]').forEach(el => el.onclick = () => openElDetail(listItems[Number(el.dataset.elIdx)]));
+        if (hasMore && query.length >= 2) bindInfiniteScroll('el-res', 'el-s-sentinel', (p) => API.elSearchPage(query, searchType, lang, p));
       } else if (tab === 'favorites') {
         listItems = (API.state.elementumFavorites || []).map((x, i) => Object.assign({}, x, { _i: i }));
         body.innerHTML = listItems.length ? `<div class="grid" style="padding:0">${listItems.map(cardHtml).join('')}</div>` : `<div style="color:var(--text-sec)">${lang==='en'?'No Elementum favorites yet.':'Aún no tienes favoritos en Elementum.'}</div>`;

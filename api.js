@@ -382,16 +382,34 @@
     },
     elItems(data) { return Array.isArray(data) ? data : (data?.items || data?.results || data?.streams || []); },
     elTest() { return this.elReq('/system/info'); },
-    async elList(media, list, lang = 'es') {
+    async elListPage(media, list, lang = 'es', page = 1, limit = 28) {
       const fb = media === 'shows' ? 'show' : 'movie';
-      const data = await this.elReq(`/${media}/lists/${list}?page=1&limit=28&lang=${lang}`);
+      const data = await this.elReq(`/${media}/lists/${list}?page=${page}&limit=${limit}&lang=${lang}`);
+      const raw = this.elItems(data);
       const seen = new Set();
-      return this.elItems(data).map(j => this.elParseItem(j, fb)).filter(x => x && !seen.has(`${x.type}-${x.tmdbId}`) && seen.add(`${x.type}-${x.tmdbId}`));
+      const items = raw.map(j => this.elParseItem(j, fb)).filter(x => x && !seen.has(`${x.type}-${x.tmdbId}`) && seen.add(`${x.type}-${x.tmdbId}`));
+      const resPage = Number(data?.page) || page;
+      const totalPages = Number(data?.total_pages) || 0;
+      const totalResults = Number(data?.total_results) || 0;
+      const hasMore = totalPages > 0 ? resPage < totalPages : (items.length > 0 && raw.length >= Math.floor(limit / 2));
+      return { items, page: resPage, totalPages, totalResults, hasMore };
     },
-    async elSearch(query, type, lang = 'es') {
-      const data = await this.elReq(`/search?query=${encodeURIComponent(query)}&type=${type}&page=1&limit=30&lang=${lang}`);
+    async elList(media, list, lang = 'es', page = 1) {
+      return (await this.elListPage(media, list, lang, page)).items;
+    },
+    async elSearchPage(query, type, lang = 'es', page = 1, limit = 30) {
+      const data = await this.elReq(`/search?query=${encodeURIComponent(query)}&type=${type}&page=${page}&limit=${limit}&lang=${lang}`);
+      const raw = this.elItems(data);
       const seen = new Set();
-      return this.elItems(data).map(j => this.elParseItem(j, type)).filter(x => x && !seen.has(`${x.type}-${x.tmdbId}`) && seen.add(`${x.type}-${x.tmdbId}`));
+      const items = raw.map(j => this.elParseItem(j, type)).filter(x => x && !seen.has(`${x.type}-${x.tmdbId}`) && seen.add(`${x.type}-${x.tmdbId}`));
+      const resPage = Number(data?.page) || page;
+      const totalPages = Number(data?.total_pages) || 0;
+      const totalResults = Number(data?.total_results) || 0;
+      const hasMore = totalPages > 0 ? resPage < totalPages : (items.length > 0 && raw.length >= Math.floor(limit / 2));
+      return { items, page: resPage, totalPages, totalResults, hasMore };
+    },
+    async elSearch(query, type, lang = 'es', page = 1) {
+      return (await this.elSearchPage(query, type, lang, page)).items;
     },
     async elShowSeasons(tmdbId, lang = 'es') {
       const d = await this.elReq(`/shows/${tmdbId}?lang=${lang}`);
