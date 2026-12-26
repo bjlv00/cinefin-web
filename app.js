@@ -780,7 +780,7 @@
       <div class="card-panel">
         <div class="eyebrow">${esc(t.licenseSection)}</div>
         <div>GNU General Public License v3.0 (GPL-3.0)</div>
-        <div style="font-size:13px;color:var(--text-sec)">Cinefin Web v1.1.1 · Código fuente: <a href="https://github.com/bjlv00/cinefin-web" target="_blank" rel="noopener">github.com/bjlv00/cinefin-web</a></div>
+        <div style="font-size:13px;color:var(--text-sec)">Cinefin Web v1.1.2 · Código fuente: <a href="https://github.com/bjlv00/cinefin-web" target="_blank" rel="noopener">github.com/bjlv00/cinefin-web</a></div>
         <div style="font-size:12px;color:var(--text-muted)">Incluye hls.js (Apache 2.0). Cliente independiente no afiliado con Jellyfin.</div>
       </div>
     </div>`;
@@ -818,7 +818,7 @@
       msg.textContent = API.state.lang==='en'?'Checking…':'Comprobando…';
       try {
         const r = await fetch('https://api.github.com/repos/bjlv00/cinefin-web/releases/latest').then(x => x.json());
-        const tag = r.tag_name || 'v1.1.1';
+        const tag = r.tag_name || 'v1.1.2';
         msg.innerHTML = `${API.state.lang==='en'?'Latest release':'Última versión'}: <strong>${esc(tag)}</strong> · <a href="${esc(r.html_url || 'https://github.com/bjlv00/cinefin-web/releases')}" target="_blank" rel="noopener">GitHub Releases</a>`;
       } catch { msg.textContent = 'Error consultando GitHub'; }
     });
@@ -952,14 +952,16 @@
       let html = '';
       if (openPanel === 'subs') {
         const tracks = plan?.subs || [];
-        html = `<div class="player-diag" style="top:auto;bottom:130px"><div class="eyebrow">${esc(t.subtitles.toUpperCase())}</div>
+        html = `<div class="player-diag" style="top:auto;bottom:130px;max-height:58vh;display:flex;flex-direction:column;gap:8px"><div class="eyebrow">${esc(t.subtitles.toUpperCase())}${tracks.length ? ` (${tracks.length})` : ''}</div>
           <div style="display:flex;gap:6px;align-items:center">
             <button class="btn" id="pl-sub-dec">A-</button>
             <span id="pl-sub-val" style="min-width:46px;text-align:center;color:var(--accent-focus);font-weight:700">${subSize}px</span>
             <button class="btn" id="pl-sub-inc">A+</button>
           </div>
-          <button class="btn" data-sub-idx="-1">Off</button>
-          ${tracks.map((s, i) => `<button class="btn" data-sub-idx="${i}">${esc(s.label)}</button>`).join('')}
+          <div style="display:flex;flex-direction:column;gap:6px;overflow-y:auto;max-height:40vh;padding-right:4px">
+            <button class="btn" data-sub-idx="-1">Off</button>
+            ${tracks.map((s, i) => `<button class="btn" data-sub-idx="${i}">${esc(s.label)}</button>`).join('')}
+          </div>
         </div>`;
       } else if (openPanel === 'chap') {
         html = `<div class="player-diag" style="top:auto;bottom:130px;max-height:50vh;overflow-y:auto"><div class="eyebrow">${esc(t.chapters.toUpperCase())}</div>
@@ -1318,19 +1320,19 @@
 
       const body = document.getElementById('el-body');
       if (tab === 'discover' && bodyHtml === null) {
-        const filters = [['movies_popular','Películas populares'],['movies_trending','Tendencias'],['movies_top','Mejor valoradas'],['shows_popular','Series populares'],['shows_on_air','En emisión']];
-        const [media, list] = filter === 'movies_trending' ? ['movies','trending'] : filter === 'movies_top' ? ['movies','top_rated'] : filter === 'shows_popular' ? ['shows','popular'] : filter === 'shows_on_air' ? ['shows','on_the_air'] : ['movies','popular'];
+        const filters = [['movies_popular','Películas populares'],['movies_trending','Tendencias'],['movies_top','Mejor valoradas'],['movies_docs','Documentales'],['shows_popular','Series populares'],['shows_on_air','En emisión'],['shows_docs','Docuseries']];
+        const [media, list, genre] = filter === 'movies_trending' ? ['movies','trending',null] : filter === 'movies_top' ? ['movies','top_rated',null] : filter === 'movies_docs' ? ['movies','by_genre',99] : filter === 'shows_popular' ? ['shows','popular',null] : filter === 'shows_on_air' ? ['shows','on_the_air',null] : filter === 'shows_docs' ? ['shows','by_genre',99] : ['movies','popular',null];
         const gen = ++reqGen;
         curPage = 1; totalPages = 0; hasMore = false; loadingMore = false;
         try {
-          const pageRes = await API.elListPage(media, list, lang, 1);
+          const pageRes = await API.elListPage(media, list, lang, 1, 28, genre);
           if (gen !== reqGen || route.name !== 'elementum') return;
           listItems = pageRes.items.map((x, i) => Object.assign({}, x, { _i: i }));
           curPage = pageRes.page; totalPages = pageRes.totalPages; hasMore = pageRes.hasMore;
           body.innerHTML = `<div class="chips wrap" style="margin-bottom:12px">${filters.map(([k,l]) => `<button class="chip ${filter===k?'active':''}" data-ef="${k}">${l}</button>`).join('')}</div><div id="el-grid" class="grid" style="padding:0">${listItems.map(cardHtml).join('')}</div><div id="el-sentinel" style="display:flex;justify-content:center;padding:24px 0"></div>`;
           body.querySelectorAll('[data-ef]').forEach(b => b.onclick = () => { filter = b.dataset.ef; paint(); });
           body.querySelectorAll('[data-el-idx]').forEach(el => el.onclick = () => openElDetail(listItems[Number(el.dataset.elIdx)]));
-          bindInfiniteScroll('el-grid', 'el-sentinel', (p) => API.elListPage(media, list, lang, p));
+          bindInfiniteScroll('el-grid', 'el-sentinel', (p) => API.elListPage(media, list, lang, p, 28, genre));
         } catch (e) { if (gen === reqGen) body.innerHTML = `<div class="error-text">${esc(e.message)}</div>`; }
       } else if (tab === 'search') {
         body.innerHTML = `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px">

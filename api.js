@@ -382,9 +382,10 @@
     },
     elItems(data) { return Array.isArray(data) ? data : (data?.items || data?.results || data?.streams || []); },
     elTest() { return this.elReq('/system/info'); },
-    async elListPage(media, list, lang = 'es', page = 1, limit = 28) {
+    async elListPage(media, list, lang = 'es', page = 1, limit = 28, genre = null) {
       const fb = media === 'shows' ? 'show' : 'movie';
-      const data = await this.elReq(`/${media}/lists/${list}?page=${page}&limit=${limit}&lang=${lang}`);
+      const genreParam = genre ? `&genre=${genre}` : '';
+      const data = await this.elReq(`/${media}/lists/${list}?page=${page}&limit=${limit}&lang=${lang}${genreParam}`);
       const raw = this.elItems(data);
       const seen = new Set();
       const items = raw.map(j => this.elParseItem(j, fb)).filter(x => x && !seen.has(`${x.type}-${x.tmdbId}`) && seen.add(`${x.type}-${x.tmdbId}`));
