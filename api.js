@@ -313,6 +313,7 @@
       const subs = (src.MediaStreams || []).filter(s => s.Type === 'Subtitle' && (s.IsTextSubtitleStream || s.IsExternal)).map(s => ({
         index: s.Index, label: s.DisplayTitle || s.Language?.toUpperCase() || `Sub ${s.Index}`,
         lang: s.Language || 'es',
+        isForced: Boolean(s.IsForced) || /forced|forzad|\bforz\b|signs|songs|carteles|letreros/i.test(s.DisplayTitle || ''),
         url: `${base}/Videos/${itemId}/${src.Id}/Subtitles/${s.Index}/0/Stream.vtt?api_key=${tok}`
       }));
       return { url, isHls, method: transcode && src.TranscodingUrl ? 'Transcode HLS' : 'Direct Play', source: src, playSessionId: info.PlaySessionId, subs };

@@ -780,7 +780,7 @@
       <div class="card-panel">
         <div class="eyebrow">${esc(t.licenseSection)}</div>
         <div>GNU General Public License v3.0 (GPL-3.0)</div>
-        <div style="font-size:13px;color:var(--text-sec)">Cinefin Web v1.1.2 · Código fuente: <a href="https://github.com/bjlv00/cinefin-web" target="_blank" rel="noopener">github.com/bjlv00/cinefin-web</a></div>
+        <div style="font-size:13px;color:var(--text-sec)">Cinefin Web v1.1.3 · Código fuente: <a href="https://github.com/bjlv00/cinefin-web" target="_blank" rel="noopener">github.com/bjlv00/cinefin-web</a></div>
         <div style="font-size:12px;color:var(--text-muted)">Incluye hls.js (Apache 2.0). Cliente independiente no afiliado con Jellyfin.</div>
       </div>
     </div>`;
@@ -818,7 +818,7 @@
       msg.textContent = API.state.lang==='en'?'Checking…':'Comprobando…';
       try {
         const r = await fetch('https://api.github.com/repos/bjlv00/cinefin-web/releases/latest').then(x => x.json());
-        const tag = r.tag_name || 'v1.1.2';
+        const tag = r.tag_name || 'v1.1.3';
         msg.innerHTML = `${API.state.lang==='en'?'Latest release':'Última versión'}: <strong>${esc(tag)}</strong> · <a href="${esc(r.html_url || 'https://github.com/bjlv00/cinefin-web/releases')}" target="_blank" rel="noopener">GitHub Releases</a>`;
       } catch { msg.textContent = 'Error consultando GitHub'; }
     });
@@ -1047,7 +1047,14 @@
       try {
         plan = await API.getPlaybackPlan(item.Id, startSec * 10000000, forceTranscode, mediaSourceId);
         document.getElementById('pl-mode').textContent = plan.method === 'Direct Play' ? 'Direct Play' : 'HLS';
-        vid.innerHTML = plan.subs.map((s, i) => `<track kind="subtitles" srclang="${esc(s.lang)}" label="${esc(s.label)}" src="${esc(s.url)}" ${preferSubs && i === 0 ? 'default' : ''}>`).join('');
+        let defaultSubIdx = -1;
+        if (preferSubs && plan.subs.length) {
+          const isEs = (s) => /^(es|spa|esp)/i.test(s.lang || '') || /español|espanol|spanish|castellano|latino/i.test(s.label || '');
+          defaultSubIdx = plan.subs.findIndex(s => !s.isForced && isEs(s));
+          if (defaultSubIdx < 0) defaultSubIdx = plan.subs.findIndex(s => !s.isForced);
+          if (defaultSubIdx < 0) defaultSubIdx = 0;
+        }
+        vid.innerHTML = plan.subs.map((s, i) => `<track kind="subtitles" srclang="${esc(s.lang)}" label="${esc(s.label)}" src="${esc(s.url)}" ${i === defaultSubIdx ? 'default' : ''}>`).join('');
         if (plan.isHls && window.Hls && Hls.isSupported()) {
           activeHls = new Hls();
           activeHls.loadSource(plan.url);
