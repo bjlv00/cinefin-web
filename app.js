@@ -439,7 +439,7 @@
       const res = await API.getItems({
         ParentId: libId || undefined, IncludeItemTypes: libId ? undefined : 'Movie,Series',
         SortBy: sort, SortOrder: order, Genres: genre || undefined, Years: years,
-        IsFavorite: fav ? true : undefined, Limit: (dur || country) ? 350 : 90
+        IsFavorite: fav ? true : undefined, Limit: 2000
       });
       let items = res.Items || [];
       if (dur === '90') items = items.filter(m => m.RunTimeTicks && m.RunTimeTicks / 600000000 <= 90);
