@@ -434,22 +434,89 @@
     const decades = [['', t.anyDecade], ['2020', '2020s'], ['2010', '2010s'], ['2000', '2000s'], ['1990', '90s'], ['1980', '80s'], ['1970', '70s'], ['1960', '60s'], ['1950', '50s'], ['1940', '40s'], ['1930', '30s']];
     const countries = ['', 'España', 'Francia', 'Italia', 'EE. UU.', 'Reino Unido', 'Japón', 'Alemania', 'Corea del Sur', 'URSS', 'Rusia', 'Suecia', 'Irán', 'México', 'Argentina'];
 
-    const load = async () => {
+    const PAGE_SIZE = 60;
+    let items = [], totalCount = 0, rawOffset = 0, hasMore = false, loadingMore = false, catGen = 0, catObs = null;
+
+    const disconnectCatObs = () => { if (catObs) { catObs.disconnect(); catObs = null; } };
+    const filterLocal = (arr) => {
+      let out = arr;
+      if (dur === '90') out = out.filter(m => m.RunTimeTicks && m.RunTimeTicks / 600000000 <= 90);
+      if (dur === '90-120') out = out.filter(m => { const x = (m.RunTimeTicks || 0) / 600000000; return x > 90 && x <= 120; });
+      if (dur === '120') out = out.filter(m => (m.RunTimeTicks || 0) / 600000000 > 120);
+      if (country) out = out.filter(m => (m.ProductionLocations || []).some(l => API.countryEs(l) === country));
+      return out;
+    };
+
+    const fetchBatch = async (startIndex) => {
       const years = decade ? Array.from({ length: 10 }, (_, i) => Number(decade) + i).join(',') : undefined;
+      const limit = (dur || country) ? 180 : PAGE_SIZE;
       const res = await API.getItems({
         ParentId: libId || undefined, IncludeItemTypes: libId ? undefined : 'Movie,Series',
         SortBy: sort, SortOrder: order, Genres: genre || undefined, Years: years,
-        IsFavorite: fav ? true : undefined, Limit: 2000
+        IsFavorite: fav ? true : undefined, StartIndex: startIndex, Limit: limit
       });
-      let items = res.Items || [];
-      if (dur === '90') items = items.filter(m => m.RunTimeTicks && m.RunTimeTicks / 600000000 <= 90);
-      if (dur === '90-120') items = items.filter(m => { const x = (m.RunTimeTicks || 0) / 600000000; return x > 90 && x <= 120; });
-      if (dur === '120') items = items.filter(m => (m.RunTimeTicks || 0) / 600000000 > 120);
-      if (country) items = items.filter(m => (m.ProductionLocations || []).some(l => API.countryEs(l) === country));
+      const raw = res.Items || [];
+      totalCount = res.TotalRecordCount || 0;
+      rawOffset = startIndex + raw.length;
+      hasMore = raw.length > 0 && (totalCount > 0 ? rawOffset < totalCount : raw.length >= limit);
+      return filterLocal(raw);
+    };
+
+    const updateCount = () => {
+      const el = document.getElementById('cat-count');
+      if (el) el.textContent = totalCount > 0 ? `${items.length} / ${totalCount} TÍTULOS` : `${items.length} TÍTULOS`;
+    };
+
+    const loadMore = async () => {
+      if (!hasMore || loadingMore || route.name !== 'catalog') return;
+      const gen = catGen;
+      loadingMore = true;
+      const sent = document.getElementById('cat-sentinel');
+      if (sent) sent.innerHTML = loaderHtml(API.state.lang === 'en' ? 'Loading more…' : 'Cargando más…');
+      try {
+        const added = await fetchBatch(rawOffset);
+        if (gen !== catGen || route.name !== 'catalog') return;
+        const grid = document.getElementById('cat-grid');
+        if (grid && added.length) {
+          const frag = document.createDocumentFragment();
+          const tmp = document.createElement('div');
+          tmp.innerHTML = added.map(posterCard).join('');
+          while (tmp.firstElementChild) frag.appendChild(tmp.firstElementChild);
+          grid.appendChild(frag);
+          bindNav(grid);
+        }
+        items = items.concat(added);
+        updateCount();
+      } catch (_) {
+        if (gen === catGen) hasMore = false;
+      } finally {
+        if (gen === catGen) {
+          loadingMore = false;
+          const s2 = document.getElementById('cat-sentinel');
+          if (s2) {
+            if (hasMore) {
+              s2.innerHTML = `<button class="btn" id="cat-more">${API.state.lang === 'en' ? 'Load more' : 'Cargar más'}</button>`;
+              document.getElementById('cat-more')?.addEventListener('click', loadMore);
+            } else {
+              s2.innerHTML = '';
+              disconnectCatObs();
+            }
+          }
+        }
+      }
+    };
+
+    const load = async () => {
+      disconnectCatObs();
+      const gen = ++catGen;
+      items = []; rawOffset = 0; totalCount = 0; hasMore = false; loadingMore = false;
+      const initial = await fetchBatch(0);
+      if (gen !== catGen || route.name !== 'catalog') return;
+      items = initial;
 
       view.innerHTML = `<div class="page-pad" style="padding-bottom:10px">
         <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:14px;flex-wrap:wrap">
-          <div><div class="eyebrow">${items.length} TÍTULOS</div><h1 style="margin:4px 0 0">${esc(t.catalogAll)}</h1></div>
+          <div><div class="eyebrow" id="cat-count">${totalCount > 0 ? `${items.length} / ${totalCount} TÍTULOS` : `${items.length} TÍTULOS`}</div><h1 style="margin:4px 0 0">${esc(t.catalogAll)}</h1></div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <button class="btn" id="cat-rand">🎲 ${esc(t.random)}</button>
             <button class="btn ${showF ? 'primary' : ''}" id="cat-toggle-f">${esc(showF ? t.hideFilters : t.filters)}</button>
@@ -476,7 +543,8 @@
         <div class="chips">${countries.map(c => `<button class="chip ${country===c?'active':''}" data-cty="${esc(c)}">${esc(c || t.anyCountry)}</button>`).join('')}</div>
         <div class="chips"><button class="chip ${!genre?'active':''}" data-gen="">${esc(t.anyGenre)}</button>${genres.map(g => `<button class="chip ${genre===g?'active':''}" data-gen="${esc(g)}">${esc(g)}</button>`).join('')}</div>
       </div>` : ''}
-      <div class="grid">${items.map(posterCard).join('')}</div>`;
+      <div class="grid" id="cat-grid">${items.map(posterCard).join('')}</div>
+      <div id="cat-sentinel" style="display:flex;justify-content:center;padding:24px 0"></div>`;
 
       bindNav(view);
       document.getElementById('cat-rand').onclick = openRandomPicker;
@@ -488,6 +556,18 @@
       view.querySelectorAll('[data-dur]').forEach(b => b.onclick = () => { dur = b.dataset.dur; load(); });
       view.querySelectorAll('[data-cty]').forEach(b => b.onclick = () => { country = b.dataset.cty; load(); });
       view.querySelectorAll('[data-gen]').forEach(b => b.onclick = () => { genre = b.dataset.gen; load(); });
+
+      const sent = document.getElementById('cat-sentinel');
+      if (sent && hasMore) {
+        sent.innerHTML = `<button class="btn" id="cat-more">${API.state.lang === 'en' ? 'Load more' : 'Cargar más'}</button>`;
+        document.getElementById('cat-more')?.addEventListener('click', loadMore);
+        if ('IntersectionObserver' in window) {
+          catObs = new IntersectionObserver((entries) => {
+            if (entries.some(e => e.isIntersecting)) loadMore();
+          }, { rootMargin: '500px 0px' });
+          catObs.observe(sent);
+        }
+      }
     };
     load();
   }
