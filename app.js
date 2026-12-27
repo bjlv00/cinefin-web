@@ -913,6 +913,7 @@
         <div class="player-top">
           <button class="btn" id="pl-exit">← ${esc(t.exit)}</button>
           <div style="flex:1;min-width:0"><div style="font-weight:700;font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(item.Name)}</div></div>
+          <button class="btn" id="pl-cast" title="Chromecast / Emitir">Cast</button>
           <button class="btn" id="pl-info">${esc(t.info)}</button>
           <button class="btn" id="pl-mode">HLS</button>
         </div>
@@ -1127,6 +1128,20 @@
     };
     document.getElementById('pl-fs').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.getElementById('pl-root')?.requestFullscreen?.();
     document.getElementById('pl-info').onclick = () => { showDiag = !showDiag; drawDiag(); bump(); };
+    document.getElementById('pl-cast')?.addEventListener('click', () => {
+      if (vid.remote && typeof vid.remote.prompt === 'function') {
+        vid.remote.prompt().catch(() => {
+          toast(API.state.lang === 'en'
+            ? 'No Cast device found (same Wi-Fi required)'
+            : 'No se encontró ningún Chromecast en esta red Wi-Fi');
+        });
+      } else {
+        toast(API.state.lang === 'en'
+          ? 'Open in Chrome/Edge to cast to Chromecast'
+          : 'Usa Chrome/Edge para emitir por Chromecast');
+      }
+      bump();
+    });
     document.getElementById('pl-mode').onclick = () => { forceTranscode = !forceTranscode; loadStream(); };
     document.getElementById('pl-seek').oninput = (e) => { if (vid.duration) vid.currentTime = (e.target.value / 100) * vid.duration; bump(); };
     loadStream();
