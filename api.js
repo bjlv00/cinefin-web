@@ -383,10 +383,11 @@
     },
     elItems(data) { return Array.isArray(data) ? data : (data?.items || data?.results || data?.streams || []); },
     elTest() { return this.elReq('/system/info'); },
-    async elListPage(media, list, lang = 'es', page = 1, limit = 28, genre = null) {
+    async elListPage(media, list, lang = 'es', page = 1, limit = 28, genre = null, year = null) {
       const fb = media === 'shows' ? 'show' : 'movie';
       const genreParam = genre ? `&genre=${genre}` : '';
-      const data = await this.elReq(`/${media}/lists/${list}?page=${page}&limit=${limit}&lang=${lang}${genreParam}`);
+      const yearParam = year ? `&year=${year}` : '';
+      const data = await this.elReq(`/${media}/lists/${list}?page=${page}&limit=${limit}&lang=${lang}${genreParam}${yearParam}`);
       const raw = this.elItems(data);
       const seen = new Set();
       const items = raw.map(j => this.elParseItem(j, fb)).filter(x => x && !seen.has(`${x.type}-${x.tmdbId}`) && seen.add(`${x.type}-${x.tmdbId}`));
@@ -412,6 +413,20 @@
     },
     async elSearch(query, type, lang = 'es', page = 1) {
       return (await this.elSearchPage(query, type, lang, page)).items;
+    },
+    async elGenres(media, lang = 'es') {
+      const d = await this.elReq(`/${media}/genres?lang=${lang}`);
+      return Array.isArray(d) ? d : (d?.genres || []);
+    },
+    async elDetail(media, tmdbId, lang = 'es') {
+      return this.elReq(`/${media}/${tmdbId}?lang=${lang}`);
+    },
+    async elPersonCredits(personId, lang = 'es') {
+      const d = await this.elReq(`/people/${personId}/credits?lang=${lang}`);
+      return {
+        movies: (d?.movies || []).map(j => this.elParseItem(j, 'movie')).filter(Boolean),
+        shows: (d?.shows || []).map(j => this.elParseItem(j, 'show')).filter(Boolean)
+      };
     },
     async elShowSeasons(tmdbId, lang = 'es') {
       const d = await this.elReq(`/shows/${tmdbId}?lang=${lang}`);

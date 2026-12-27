@@ -780,7 +780,7 @@
       <div class="card-panel">
         <div class="eyebrow">${esc(t.licenseSection)}</div>
         <div>GNU General Public License v3.0 (GPL-3.0)</div>
-        <div style="font-size:13px;color:var(--text-sec)">Cinefin Web v1.1.3 · Código fuente: <a href="https://github.com/bjlv00/cinefin-web" target="_blank" rel="noopener">github.com/bjlv00/cinefin-web</a></div>
+        <div style="font-size:13px;color:var(--text-sec)">Cinefin Web v1.2.0 · Código fuente: <a href="https://github.com/bjlv00/cinefin-web" target="_blank" rel="noopener">github.com/bjlv00/cinefin-web</a></div>
         <div style="font-size:12px;color:var(--text-muted)">Incluye hls.js (Apache 2.0). Cliente independiente no afiliado con Jellyfin.</div>
       </div>
     </div>`;
@@ -818,7 +818,7 @@
       msg.textContent = API.state.lang==='en'?'Checking…':'Comprobando…';
       try {
         const r = await fetch('https://api.github.com/repos/bjlv00/cinefin-web/releases/latest').then(x => x.json());
-        const tag = r.tag_name || 'v1.1.3';
+        const tag = r.tag_name || 'v1.2.0';
         msg.innerHTML = `${API.state.lang==='en'?'Latest release':'Última versión'}: <strong>${esc(tag)}</strong> · <a href="${esc(r.html_url || 'https://github.com/bjlv00/cinefin-web/releases')}" target="_blank" rel="noopener">GitHub Releases</a>`;
       } catch { msg.textContent = 'Error consultando GitHub'; }
     });
