@@ -451,7 +451,7 @@
       const years = decade ? Array.from({ length: 10 }, (_, i) => Number(decade) + i).join(',') : undefined;
       const limit = (dur || country) ? 180 : PAGE_SIZE;
       const res = await API.getItems({
-        ParentId: libId || undefined, IncludeItemTypes: libId ? undefined : 'Movie,Series',
+        ParentId: libId || undefined, IncludeItemTypes: 'Movie,Series',
         SortBy: sort, SortOrder: order, Genres: genre || undefined, Years: years,
         IsFavorite: fav ? true : undefined, StartIndex: startIndex, Limit: limit
       });
@@ -860,7 +860,7 @@
       <div class="card-panel">
         <div class="eyebrow">${esc(t.licenseSection)}</div>
         <div>GNU General Public License v3.0 (GPL-3.0)</div>
-        <div style="font-size:13px;color:var(--text-sec)">Cinefin Web v1.2.0 · Código fuente: <a href="https://github.com/bjlv00/cinefin-web" target="_blank" rel="noopener">github.com/bjlv00/cinefin-web</a></div>
+        <div style="font-size:13px;color:var(--text-sec)">Cinefin Web v1.3.1 · Código fuente: <a href="https://github.com/bjlv00/cinefin-web" target="_blank" rel="noopener">github.com/bjlv00/cinefin-web</a></div>
         <div style="font-size:12px;color:var(--text-muted)">Incluye hls.js (Apache 2.0). Cliente independiente no afiliado con Jellyfin.</div>
       </div>
     </div>`;
