@@ -87,6 +87,16 @@
     root.querySelectorAll('[data-open-person]').forEach(el => {
       el.addEventListener('click', () => go('person', { id: el.dataset.openPerson, personName: el.dataset.personName || '' }));
     });
+    root.querySelectorAll('[data-scroll-dir]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const section = btn.closest('.section');
+        const scroller = section?.querySelector('.row-scroll');
+        if (!scroller) return;
+        const step = Math.max(360, Math.floor(scroller.clientWidth * 0.78));
+        scroller.scrollBy({ left: Number(btn.dataset.scrollDir) * step, behavior: 'smooth' });
+      });
+    });
   }
 
   function posterCard(item) {
@@ -126,7 +136,7 @@
 
   function sectionHtml(title, eyebrow, itemsHtml, actionHtml = '') {
     return `<section class="section">
-      <div class="section-head"><div><div class="eyebrow">${esc(eyebrow)}</div><h2>${esc(title)}</h2></div>${actionHtml}</div>
+      <div class="section-head"><div><div class="eyebrow">${esc(eyebrow)}</div><h2>${esc(title)}</h2></div><div class="section-head-actions">${actionHtml}<div class="scroll-arrows"><button class="scroll-arrow" type="button" data-scroll-dir="-1" aria-label="Anterior">‹</button><button class="scroll-arrow" type="button" data-scroll-dir="1" aria-label="Siguiente">›</button></div></div></div>
       <div class="row-scroll">${itemsHtml}</div>
     </section>`;
   }
@@ -599,17 +609,12 @@
       if (q.length < 2) return drawDirs();
       resEl.innerHTML = loaderHtml('Buscando…');
       timer = setTimeout(async () => {
-        const [movies, series, cols, people] = await Promise.all([
-          API.getItems({ IncludeItemTypes: 'Movie', SearchTerm: q, Limit: 24 }).then(r => r.Items || []).catch(() => []),
-          API.getItems({ IncludeItemTypes: 'Series', SearchTerm: q, Limit: 16 }).then(r => r.Items || []).catch(() => []),
-          API.getItems({ IncludeItemTypes: 'BoxSet', SearchTerm: q, Limit: 16 }).then(r => r.Items || []).catch(() => []),
-          API.getPersons(q, undefined, 16).catch(() => [])
-        ]);
+        const { movies, series, cols, people } = await API.searchAll(q);
         resEl.innerHTML = [
-          people.length ? sectionHtml('Personas', `${people.length}`, people.map(p => `<div class="person-card" data-open-person="${esc(p.Id)}" data-person-name="${esc(p.Name)}"><div class="person-avatar">${API.personImg(p.Id, p.ImageTags?.Primary) ? `<img src="${esc(API.personImg(p.Id, p.ImageTags?.Primary))}">` : '●'}</div><div class="person-name">${esc(p.Name)}</div></div>`).join('')) : '',
-          cols.length ? sectionHtml(t.collections, `${cols.length}`, cols.map(posterCard).join('')) : '',
-          movies.length ? sectionHtml('Películas', `${movies.length}`, movies.map(posterCard).join('')) : '',
-          series.length ? sectionHtml('Series', `${series.length}`, series.map(posterCard).join('')) : ''
+          people.length ? sectionHtml(API.state.lang==='en'?'Directors & cast (open filmography)':'Directores e intérpretes (ver filmografía)', `${people.length} ${API.state.lang==='en'?'PROFILES':'PERFILES'}`, people.map(p => `<div class="person-card" data-open-person="${esc(p.Id)}" data-person-name="${esc(p.Name)}"><div class="person-avatar">${API.personImg(p.Id, p.ImageTags?.Primary) ? `<img src="${esc(API.personImg(p.Id, p.ImageTags?.Primary))}">` : '●'}</div><div class="person-name">${esc(p.Name)}</div><div class="person-role">${API.state.lang==='en'?'View profile ›':'Ver ficha ›'}</div></div>`).join('')) : '',
+          movies.length ? sectionHtml(API.state.lang==='en'?'Movies':'Películas', `${movies.length} ${API.state.lang==='en'?'RESULTS':'RESULTADOS'}`, movies.map(posterCard).join('')) : '',
+          series.length ? sectionHtml('Series', `${series.length} ${API.state.lang==='en'?'RESULTS':'RESULTADOS'}`, series.map(posterCard).join('')) : '',
+          cols.length ? sectionHtml(t.collections, `${cols.length}`, cols.map(posterCard).join('')) : ''
         ].join('') || `<div class="loader-wrap">Sin resultados para «${esc(q)}»</div>`;
         bindNav(resEl);
       }, 300);
@@ -620,14 +625,35 @@
     const t = T();
     const item = await API.getItemDetail(id);
     const directors = (item.People || []).filter(p => p.Type === 'Director');
-    const cast = (item.People || []).filter(p => p.Type === 'Actor').slice(0, 18);
-    const [similar, cols, moreByDir, seasons] = await Promise.all([
+    const cast = (item.People || []).filter(p => p.Type === 'Actor');
+    const isSeries = item.Type === 'Series';
+    const isEpisode = item.Type === 'Episode';
+    // Fast single-batch load for Series: seasons + ALL episodes in parallel (instant 0ms tab switching!)
+    const [similar, cols, moreByDir, rawSeasons, rawAllEpisodes] = await Promise.all([
       API.getSimilar(id).catch(() => []),
       API.getCollectionsForItem(id).catch(() => []),
-      directors[0]?.Id ? API.getItems({ IncludeItemTypes: 'Movie,Series', PersonIds: directors[0].Id, SortBy: 'ProductionYear,SortName', SortOrder: 'Descending', Limit: 18 }).then(r => (r.Items || []).filter(m => m.Id !== item.Id)).catch(() => []) : Promise.resolve([]),
-      item.Type === 'Series' ? API.getSeasons(id).catch(() => []) : Promise.resolve([])
+      directors[0]?.Id ? API.getItems({ IncludeItemTypes: 'Movie,Series', PersonIds: directors[0].Id, SortBy: 'ProductionYear,SortName', SortOrder: 'Descending', Limit: 24 }).then(r => (r.Items || []).filter(m => m.Id !== item.Id)).catch(() => []) : Promise.resolve([]),
+      isSeries ? API.getSeasons(id).catch(() => []) : Promise.resolve([]),
+      isSeries ? API.getEpisodes(id, null).catch(() => []) : Promise.resolve([])
     ]);
-    let episodes = seasons[0] ? await API.getEpisodes(id, seasons[0].Id).catch(() => []) : [];
+    const allEpisodes = rawAllEpisodes.sort((a, b) => (a.ParentIndexNumber || 0) - (b.ParentIndexNumber || 0) || (a.IndexNumber || 0) - (b.IndexNumber || 0));
+    const effectiveSeasons = rawSeasons.length
+      ? rawSeasons.map(s => ({ key: s.Id, name: s.Name || `T${s.IndexNumber || 1}`, num: s.IndexNumber || 1 }))
+      : [...new Set(allEpisodes.map(e => e.ParentIndexNumber || 1))].sort((a, b) => a - b).map(n => ({ key: `S${n}`, name: n === 0 ? 'Especiales' : `Temporada ${n}`, num: n }));
+    const keyForEp = (ep) => {
+      if (ep.SeasonId && rawSeasons.some(s => s.Id === ep.SeasonId)) return ep.SeasonId;
+      const byNum = rawSeasons.find(s => (s.IndexNumber || 1) === (ep.ParentIndexNumber || 1));
+      return byNum ? byNum.Id : `S${ep.ParentIndexNumber || 1}`;
+    };
+    const epMap = new Map();
+    effectiveSeasons.forEach(s => epMap.set(s.key, []));
+    allEpisodes.forEach(ep => {
+      const k = keyForEp(ep);
+      if (!epMap.has(k)) epMap.set(k, []);
+      epMap.get(k).push(ep);
+    });
+    const nextUnwatchedEp = allEpisodes.find(e => !e.UserData?.Played) || allEpisodes[0] || null;
+    let activeSeasonKey = nextUnwatchedEp ? keyForEp(nextUnwatchedEp) : (effectiveSeasons[0]?.key || null);
     let selectedSrc = item.MediaSources?.[0]?.Id || null;
     const bg = API.backdropImg(item, 1920);
     const poster = API.primaryImg(item, 520);
@@ -637,13 +663,55 @@
     const trailerUrl = item.RemoteTrailers?.find(x => x.Url)?.Url || `https://www.youtube.com/results?search_query=${encodeURIComponent(`${item.Name} ${item.ProductionYear || ''} trailer`)}`;
     const inWl = API.inWatchlist(item.Id);
 
+    const drawSeriesSection = () => {
+      if (!isSeries || !effectiveSeasons.length) return '';
+      const totalWatched = allEpisodes.filter(e => e.UserData?.Played).length;
+      const list = activeSeasonKey === 'ALL' ? allEpisodes : (epMap.get(activeSeasonKey) || []);
+      const epCards = list.map(ep => {
+        const img = API.thumbImg(ep, 480);
+        const code = `T${ep.ParentIndexNumber || 1}·E${ep.IndexNumber || 1}`;
+        const played = !!ep.UserData?.Played;
+        const pct = ep.UserData?.PlayedPercentage || ((ep.RunTimeTicks && ep.UserData?.PlaybackPositionTicks) ? (ep.UserData.PlaybackPositionTicks / ep.RunTimeTicks) * 100 : 0);
+        return `<div class="ep-card" data-play-ep="${esc(ep.Id)}">
+          <div class="ep-thumb">
+            ${img ? `<img loading="lazy" src="${esc(img)}" alt="${esc(ep.Name)}">` : ''}
+            <span class="ep-badge ${played ? 'played' : ''}">${played ? '✓ VISTO' : esc(code)}</span>
+            ${pct > 2 && !played ? `<div class="progress-bar"><div class="progress-fill" style="width:${Math.min(100, pct)}%"></div></div>` : ''}
+          </div>
+          <div class="ep-body">
+            <div class="ep-meta">${esc([code, API.fmtRuntime(ep.RunTimeTicks)].filter(Boolean).join(' · '))}</div>
+            <div class="ep-title">${esc(ep.Name || code)}</div>
+            ${ep.Overview ? `<div class="ep-overview">${esc(ep.Overview)}</div>` : ''}
+          </div>
+        </div>`;
+      }).join('');
+      return `<section class="section">
+        <div class="section-head"><div><div class="eyebrow">${effectiveSeasons.length} ${API.state.lang==='en'?'SEASONS':'TEMPORADAS'} · ${allEpisodes.length} EP. · ${totalWatched} ${API.state.lang==='en'?'WATCHED':'VISTOS'}</div><h2>${API.state.lang==='en'?'Seasons & episodes':'Temporadas y episodios'}</h2></div></div>
+        <div class="page-pad" style="padding-top:0;padding-bottom:10px"><div class="chips wrap">
+          ${effectiveSeasons.map(s => {
+            const sEps = epMap.get(s.key) || [];
+            const sw = sEps.filter(e => e.UserData?.Played).length;
+            return `<button class="chip ${activeSeasonKey===s.key?'active':''}" data-season="${esc(s.key)}">${esc(s.name)} (${sw}/${sEps.length})</button>`;
+          }).join('')}
+          ${effectiveSeasons.length > 1 ? `<button class="chip ${activeSeasonKey==='ALL'?'active':''}" data-season="ALL">${API.state.lang==='en'?`All (${allEpisodes.length})`:`Todas (${allEpisodes.length})`}</button>` : ''}
+        </div></div>
+        <div class="episode-list">${epCards}</div>
+      </section>`;
+    };
+
+    const nextEpLabel = isSeries && nextUnwatchedEp ? ` (T${nextUnwatchedEp.ParentIndexNumber || 1}·E${nextUnwatchedEp.IndexNumber || 1})` : '';
+
     view.innerHTML = `<div class="detail-backdrop">
       ${bg ? `<img class="bg" src="${esc(bg)}">` : ''}<div class="scrim"></div>
       <div class="detail-inner">
-        <button class="btn" id="dt-back">← ${esc(t.back)}</button>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+          <button class="btn" id="dt-back">← ${esc(t.back)}</button>
+          ${isEpisode && item.SeriesId ? `<button class="btn primary" id="dt-go-series">📺 ${esc(API.state.lang==='en' ? `Full series: ${item.SeriesName || ''}` : `Ver serie completa: ${item.SeriesName || ''}`)}</button>` : ''}
+        </div>
         <div class="detail-layout">
           <div class="detail-poster">${poster ? `<img src="${esc(poster)}">` : ''}</div>
           <div class="detail-meta-col">
+            ${isEpisode && item.SeriesId ? `<div class="chips wrap"><button class="chip active" id="dt-series-chip">↗ ${esc(item.SeriesName || 'Serie')}${item.ParentIndexNumber ? ` · T${item.ParentIndexNumber}` : ''}${item.IndexNumber ? `·E${item.IndexNumber}` : ''}</button></div>` : ''}
             <div style="display:flex;gap:8px;flex-wrap:wrap">${(item.Genres||[]).slice(0,4).map(g => `<span class="genre-badge">${esc(g)}</span>`).join('')}</div>
             <h1 class="detail-title">${esc(item.Name)}</h1>
             ${item.OriginalTitle && item.OriginalTitle !== item.Name ? `<div class="detail-orig">${esc(item.OriginalTitle)}</div>` : ''}
@@ -662,7 +730,7 @@
             <p class="detail-overview">${esc(item.Overview || '')}</p>
             ${(item.MediaSources?.length || 0) > 1 ? `<div><div class="eyebrow" style="margin-bottom:6px">${esc(t.version)}</div><div class="chips wrap">${item.MediaSources.map((s,i) => `<button class="chip ${i===0?'active':''}" data-src="${esc(s.Id)}">${esc([s.Container?.toUpperCase(), s.Size ? (s.Size/1073741824).toFixed(1)+' GB' : '', s.Name].filter(Boolean).join(' · '))}</button>`).join('')}</div></div>` : ''}
             <div class="hero-actions" style="margin-top:4px">
-              <button class="btn primary" id="dt-play-es">▶ ${esc(t.playEs)}</button>
+              <button class="btn primary" id="dt-play-es">▶ ${esc(t.playEs + nextEpLabel)}</button>
               <button class="btn" id="dt-play-sub">${esc(t.playSub)}</button>
               ${(item.UserData?.PlaybackPositionTicks || 0) > 600000000 ? `<button class="btn" id="dt-play-start">↺ ${esc(t.fromStart)}</button>` : ''}
               <a class="btn" target="_blank" rel="noopener" href="${esc(trailerUrl)}">▷ ${esc(t.trailer)}</a>
@@ -674,31 +742,35 @@
         </div>
       </div>
     </div>
-    <div id="dt-seasons-slot">${seasons.length ? `<div class="page-pad" style="padding-bottom:0"><div class="chips">${seasons.map((s, i) => `<button class="chip ${i===0?'active':''}" data-season="${esc(s.Id)}">${esc(s.Name || `T${s.IndexNumber||i+1}`)}</button>`).join('')}</div></div>` : ''}${episodes.length ? sectionHtml(API.state.lang==='en'?'Episodes':'Episodios', 'SERIES', episodes.map(e => landCard(e, `Ep. ${e.IndexNumber||''} · ${API.fmtRuntime(e.RunTimeTicks)}`)).join('')) : ''}</div>
-    ${cast.length ? sectionHtml(t.cast, 'ACTOR', cast.map(p => `<div class="person-card" data-open-person="${esc(p.Id)}" data-person-name="${esc(p.Name)}"><div class="person-avatar">${API.personImg(p.Id, p.PrimaryImageTag) ? `<img loading="lazy" src="${esc(API.personImg(p.Id, p.PrimaryImageTag))}">` : '●'}</div><div class="person-name">${esc(p.Name)}</div><div class="person-role">${esc(p.Role || '')}</div></div>`).join('')) : ''}
+    <div id="dt-seasons-slot">${drawSeriesSection()}</div>
+    ${cast.length ? sectionHtml(t.cast, `${cast.length} ${API.state.lang==='en'?'ACTORS':'INTÉRPRETES'}`, cast.map(p => `<div class="person-card" data-open-person="${esc(p.Id)}" data-person-name="${esc(p.Name)}"><div class="person-avatar">${API.personImg(p.Id, p.PrimaryImageTag) ? `<img loading="lazy" src="${esc(API.personImg(p.Id, p.PrimaryImageTag))}">` : '●'}</div><div class="person-name">${esc(p.Name)}</div><div class="person-role">${esc(p.Role || '')}</div></div>`).join('')) : ''}
     ${similar.length ? sectionHtml(t.similar, t.similarEye, similar.map(posterCard).join('')) : ''}
     ${moreByDir.length && directors[0] ? sectionHtml(`${t.moreBy} ${directors[0].Name}`, t.moreByEye, moreByDir.map(posterCard).join(''), `<button class="btn ghost" data-open-person="${esc(directors[0].Id)}" data-person-name="${esc(directors[0].Name)}">${esc(t.viewFilmography)}</button>`) : ''}
     ${cols.length ? sectionHtml(t.inCols, t.collections.toUpperCase(), cols.map(posterCard).join('')) : ''}`;
 
     bindNav(view);
     const bindSeasonTabs = () => {
-      view.querySelectorAll('[data-season]').forEach(b => b.onclick = async () => {
-        const sid = b.dataset.season;
-        view.querySelectorAll('[data-season]').forEach(x => x.classList.toggle('active', x === b));
-        episodes = await API.getEpisodes(id, sid).catch(() => []);
-        const sec = document.querySelector('#dt-seasons-slot .section');
-        const newHtml = episodes.length ? sectionHtml(API.state.lang==='en'?'Episodes':'Episodios', 'SERIES', episodes.map(e => landCard(e, `Ep. ${e.IndexNumber||''} · ${API.fmtRuntime(e.RunTimeTicks)}`)).join('')) : '';
-        if (sec) sec.outerHTML = newHtml; else document.getElementById('dt-seasons-slot').insertAdjacentHTML('beforeend', newHtml);
-        bindNav(document.getElementById('dt-seasons-slot'));
+      const slot = document.getElementById('dt-seasons-slot');
+      if (!slot) return;
+      slot.querySelectorAll('[data-season]').forEach(b => b.onclick = () => {
+        activeSeasonKey = b.dataset.season;
+        slot.innerHTML = drawSeriesSection();
+        bindSeasonTabs();
+      });
+      slot.querySelectorAll('[data-play-ep]').forEach(card => card.onclick = () => {
+        const ep = allEpisodes.find(e => e.Id === card.dataset.playEp);
+        if (ep) openPlayer(ep, null, false);
       });
     };
     bindSeasonTabs();
     document.getElementById('dt-back').onclick = () => history.back();
+    document.getElementById('dt-go-series')?.addEventListener('click', () => go('detail', { id: item.SeriesId }));
+    document.getElementById('dt-series-chip')?.addEventListener('click', () => go('detail', { id: item.SeriesId }));
     view.querySelectorAll('[data-src]').forEach(b => b.onclick = () => {
       selectedSrc = b.dataset.src;
       view.querySelectorAll('[data-src]').forEach(x => x.classList.toggle('active', x === b));
     });
-    const targetItem = () => item.Type === 'Series' ? (episodes.find(e => !e.UserData?.Played) || episodes[0] || item) : item;
+    const targetItem = () => isSeries ? (nextUnwatchedEp || item) : item;
     document.getElementById('dt-play-es').onclick = () => openPlayer(targetItem(), selectedSrc, false);
     document.getElementById('dt-play-sub').onclick = () => openPlayer(targetItem(), selectedSrc, true);
     document.getElementById('dt-play-start')?.addEventListener('click', () => openPlayer(targetItem(), selectedSrc, false, true));
@@ -860,7 +932,7 @@
       <div class="card-panel">
         <div class="eyebrow">${esc(t.licenseSection)}</div>
         <div>GNU General Public License v3.0 (GPL-3.0)</div>
-        <div style="font-size:13px;color:var(--text-sec)">Cinefin Web v1.3.1 · Código fuente: <a href="https://github.com/bjlv00/cinefin-web" target="_blank" rel="noopener">github.com/bjlv00/cinefin-web</a></div>
+        <div style="font-size:13px;color:var(--text-sec)">Cinefin Web v1.3.2 · Código fuente: <a href="https://github.com/bjlv00/cinefin-web" target="_blank" rel="noopener">github.com/bjlv00/cinefin-web</a></div>
         <div style="font-size:12px;color:var(--text-muted)">Incluye hls.js (Apache 2.0). Cliente independiente no afiliado con Jellyfin.</div>
       </div>
     </div>`;
@@ -993,6 +1065,7 @@
         <div class="player-top">
           <button class="btn" id="pl-exit">← ${esc(t.exit)}</button>
           <div style="flex:1;min-width:0"><div style="font-weight:700;font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(item.Name)}</div></div>
+          ${item.SeriesId ? `<button class="btn" id="pl-series">📺 ${esc(API.state.lang==='en'?'Series':'Ver serie')}</button>` : ''}
           <button class="btn" id="pl-cast" title="Chromecast / Emitir">Cast</button>
           <button class="btn" id="pl-info">${esc(t.info)}</button>
           <button class="btn" id="pl-mode">HLS</button>
@@ -1098,15 +1171,34 @@
     window.addEventListener('pagehide', onPageHide);
 
     const onKey = (e) => {
+      const seekEl = document.getElementById('pl-seek');
+      const onSeek = document.activeElement === seekEl;
       if (e.key === 'Escape') {
         if (openPanel) { openPanel = null; drawPanel(); return; }
         if (showDiag) { showDiag = false; drawDiag(); return; }
         if (hudVis) { hudVis = false; hud.classList.add('hidden'); document.getElementById('pl-pause-slot').innerHTML = ''; return; }
         cleanup();
       } else if (e.key === ' ') { e.preventDefault(); vid.paused ? vid.play() : vid.pause(); bump(); }
-      else if (e.key === 'ArrowRight') { vid.currentTime += 30; bump(); }
-      else if (e.key === 'ArrowLeft') { vid.currentTime = Math.max(0, vid.currentTime - 15); bump(); }
-      else if (e.key.toLowerCase() === 'f') { document.fullscreenElement ? document.exitFullscreen() : document.getElementById('pl-root')?.requestFullscreen?.(); }
+      else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        const step = e.repeat ? 30 : 15;
+        vid.currentTime = Math.min(vid.duration || vid.currentTime + step, vid.currentTime + step);
+        if (seekEl && vid.duration > 0) seekEl.value = (vid.currentTime / vid.duration) * 100;
+        bump();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        const step = e.repeat ? 30 : 15;
+        vid.currentTime = Math.max(0, vid.currentTime - step);
+        if (seekEl && vid.duration > 0) seekEl.value = (vid.currentTime / vid.duration) * 100;
+        bump();
+      } else if (e.key === 'ArrowUp' && !openPanel && seekEl) {
+        bump();
+        if (!onSeek) { e.preventDefault(); seekEl.focus(); }
+      } else if (e.key === 'ArrowDown' && onSeek) {
+        e.preventDefault();
+        document.getElementById('pl-pp')?.focus();
+        bump();
+      } else if (e.key.toLowerCase() === 'f') { document.fullscreenElement ? document.exitFullscreen() : document.getElementById('pl-root')?.requestFullscreen?.(); }
     };
     window.addEventListener('keydown', onKey);
 
@@ -1188,6 +1280,7 @@
 
     document.getElementById('pl-root').onmousemove = bump;
     document.getElementById('pl-exit').onclick = cleanup;
+    document.getElementById('pl-series')?.addEventListener('click', () => { const sid = item.SeriesId; cleanup(); if (sid) go('detail', { id: sid }); });
     document.getElementById('pl-pp').onclick = () => { vid.paused ? vid.play() : vid.pause(); bump(); };
     document.getElementById('pl-rw').onclick = () => { vid.currentTime = Math.max(0, vid.currentTime - 15); bump(); };
     document.getElementById('pl-ff').onclick = () => { vid.currentTime += 30; bump(); };
@@ -1523,7 +1616,12 @@
       modalRoot.innerHTML = '';
     };
     const onVis = () => { if (document.hidden) cleanup(); };
-    const onK = (e) => { if (e.key === 'Escape') cleanup(); };
+    const onK = (e) => {
+      if (e.key === 'Escape') cleanup();
+      else if (e.key === ' ') { e.preventDefault(); vid.paused ? vid.play() : vid.pause(); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); const step = e.repeat ? 30 : 15; vid.currentTime = Math.min(vid.duration || vid.currentTime + step, vid.currentTime + step); }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); const step = e.repeat ? 30 : 15; vid.currentTime = Math.max(0, vid.currentTime - step); }
+    };
     window.addEventListener('pagehide', cleanup);
     document.addEventListener('visibilitychange', onVis);
     window.addEventListener('keydown', onK);

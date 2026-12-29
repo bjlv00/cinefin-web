@@ -188,8 +188,34 @@
     getItemDetail: (id) => req(`/Users/${state.userId}/Items/${id}?Fields=${DETAIL_FIELDS}`),
     getSimilar: (id) => req(`/Items/${id}/Similar?` + qs({ UserId: state.userId, Limit: 16, Fields: DEFAULT_FIELDS })).then(r => r.Items || []),
     getSeasons: (id) => req(`/Shows/${id}/Seasons?UserId=${state.userId}&Fields=Overview,PrimaryImageTag`).then(r => r.Items || []),
-    getEpisodes: (id, sid) => req(`/Shows/${id}/Episodes?` + qs({ UserId: state.userId, SeasonId: sid, Fields: 'Overview,MediaSources,MediaStreams,PrimaryImageTag,RunTimeTicks' })).then(r => r.Items || []),
+    getEpisodes: (id, sid) => req(`/Shows/${id}/Episodes?` + qs({ UserId: state.userId, SeasonId: sid || undefined, Fields: 'Overview,PrimaryImageTag,RunTimeTicks,DateCreated,PremiereDate' })).then(r => r.Items || []),
     getPersons: (term, type, limit = 30) => req('/Persons?' + qs({ UserId: state.userId, SearchTerm: term, PersonTypes: type, Limit: limit, Fields: 'PrimaryImageTag' })).then(r => r.Items || []),
+    async searchAll(query) {
+      const q = (query || '').trim();
+      if (q.length < 2) return { movies: [], series: [], cols: [], people: [] };
+      const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      const nq = norm(q);
+      const [movies, series, cols, people] = await Promise.all([
+        this.getItems({ IncludeItemTypes: 'Movie', SearchTerm: q, SortBy: 'CommunityRating,SortName', SortOrder: 'Descending', Limit: 60 }).then(r => r.Items || []).catch(() => []),
+        this.getItems({ IncludeItemTypes: 'Series', SearchTerm: q, SortBy: 'SortName', SortOrder: 'Ascending', Limit: 30 }).then(r => r.Items || []).catch(() => []),
+        this.getItems({ IncludeItemTypes: 'BoxSet', SearchTerm: q, SortBy: 'SortName', SortOrder: 'Ascending', Limit: 24 }).then(r => r.Items || []).catch(() => []),
+        this.getPersons(q, undefined, 30).catch(() => [])
+      ]);
+      const matched = people.filter(p => norm(p.Name).includes(nq));
+      const topPeople = (matched.length ? matched : people).slice(0, 6);
+      const personItems = topPeople.length ? (await Promise.all(
+        topPeople.map(p => this.getItems({ IncludeItemTypes: 'Movie,Series', PersonIds: p.Id, SortBy: 'ProductionYear,SortName', SortOrder: 'Descending', Limit: 200 }).then(r => r.Items || []).catch(() => []))
+      )).flat() : [];
+      const uniq = (arr) => [...new Map(arr.map(x => [x.Id, x])).values()];
+      const mergedMovies = uniq([...movies, ...personItems.filter(x => x.Type === 'Movie')]).sort((a, b) => {
+        const am = norm(a.Name).includes(nq) ? 1 : 0;
+        const bm = norm(b.Name).includes(nq) ? 1 : 0;
+        if (bm !== am) return bm - am;
+        return (b.ProductionYear || 0) - (a.ProductionYear || 0) || (b.CommunityRating || 0) - (a.CommunityRating || 0);
+      });
+      const mergedSeries = uniq([...series, ...personItems.filter(x => x.Type === 'Series')]);
+      return { movies: mergedMovies, series: mergedSeries, cols, people };
+    },
     getGenres: async (parentId, includeTypes) => {
       const r = await req('/Genres?' + qs({ UserId: state.userId, ParentId: parentId, Recursive: true, IncludeItemTypes: includeTypes, SortBy: 'SortName', SortOrder: 'Ascending' })).catch(() => ({ Items: [] }));
       return (r.Items || []).map(x => x.Name).filter(Boolean);
