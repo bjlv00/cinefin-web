@@ -1080,9 +1080,50 @@
     const birthplace = (bio?.ProductionLocations || []).map(API.countryEs).filter(Boolean).join(', ');
     const bioMeta = [birthDate && !isNaN(birthDate.getTime()) ? fmtDate(bio.PremiereDate) : '', ageStr, birthplace].filter(Boolean).join(' · ');
     const bioText = (bio?.Overview || '').trim();
+    let relatedDirs = [];
+    if (dirs.length) {
+      try {
+        const gCount = {}, cCount = {};
+        dirs.forEach(m => {
+          (m.Genres || []).forEach(g => gCount[g] = (gCount[g] || 0) + 1);
+          (m.ProductionLocations || []).map(API.countryEs).filter(Boolean).forEach(c => cCount[c] = (cCount[c] || 0) + 1);
+        });
+        const topGenres = Object.entries(gCount).sort((a, b) => b[1] - a[1]).slice(0, 2).map(e => e[0]);
+        const topCountries = new Set(Object.entries(cCount).sort((a, b) => b[1] - a[1]).slice(0, 2).map(e => e[0]));
+        const yrs = dirs.map(m => m.ProductionYear).filter(Boolean);
+        const avgYr = yrs.length ? yrs.reduce((a, b) => a + b, 0) / yrs.length : null;
+        const candRes = await API.getItems({
+          IncludeItemTypes: 'Movie',
+          Genres: topGenres.join('|') || undefined,
+          SortBy: 'CommunityRating,SortName',
+          SortOrder: 'Descending',
+          Limit: 100
+        });
+        const map = new Map();
+        (candRes.Items || []).forEach(m => {
+          const sharedCountry = (m.ProductionLocations || []).map(API.countryEs).find(c => topCountries.has(c));
+          const sharedGenre = (m.Genres || []).find(g => topGenres.includes(g));
+          const sameEra = avgYr && m.ProductionYear && Math.abs(m.ProductionYear - avgYr) <= 18;
+          (m.People || []).filter(p => p.Type === 'Director' && p.Id && p.Id !== id).forEach(d => {
+            if (!map.has(d.Id)) map.set(d.Id, { Id: d.Id, Name: d.Name, Tag: d.PrimaryImageTag, Score: 0, Reasons: new Set() });
+            const e = map.get(d.Id);
+            if (!e.Tag && d.PrimaryImageTag) e.Tag = d.PrimaryImageTag;
+            e.Score += 1 + (sharedCountry ? 3 : 0) + (sameEra ? 1 : 0);
+            if (sharedCountry) e.Reasons.add(sharedCountry);
+            if (sharedGenre && e.Reasons.size < 2) e.Reasons.add(sharedGenre);
+          });
+        });
+        relatedDirs = [...map.values()].sort((a, b) => b.Score - a.Score).slice(0, 12);
+      } catch {}
+    }
     let rf = 'ALL', pMode = 'grid';
     const paint = () => {
       const list = rf === 'DIR' ? dirs : rf === 'WRI' ? writers : rf === 'ACT' ? actors : all;
+      const relHtml = (relatedDirs.length && rf !== 'ACT') ? sectionHtml(
+        API.state.lang === 'en' ? 'Related directors' : 'Directores relacionados',
+        API.state.lang === 'en' ? 'SIMILAR CINEMA' : 'AFINIDAD DE GÉNERO, PAÍS Y ÉPOCA',
+        relatedDirs.map(d => `<div class="person-card" data-open-person="${esc(d.Id)}" data-person-name="${esc(d.Name)}"><div class="person-avatar">${API.personImg(d.Id, d.Tag) ? `<img loading="lazy" src="${esc(API.personImg(d.Id, d.Tag))}">` : '●'}</div><div class="person-name">${esc(d.Name)}</div><div class="person-role">${esc([...d.Reasons].slice(0, 2).join(' · ') || 'Director')}</div></div>`).join('')
+      ) : '';
       view.innerHTML = `<div class="page-pad"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><button class="btn" id="p-back">← ${esc(t.back)}</button><button class="btn ${pMode==='timeline'?'primary':''}" id="p-tl">${pMode==='timeline' ? '⊞ ' + esc(t.gridView) : '◷ ' + esc(t.timelineView)}</button></div>
         <div class="person-bio-header">
           <div class="person-bio-photo">${photo ? `<img src="${esc(photo)}" alt="${esc(name || '')}">` : '●'}</div>
@@ -1099,7 +1140,7 @@
           ${writers.length ? `<button class="chip ${rf==='WRI'?'active':''}" data-rf="WRI">Como guionista (${writers.length})</button>` : ''}
           ${actors.length ? `<button class="chip ${rf==='ACT'?'active':''}" data-rf="ACT">Como intérprete (${actors.length})</button>` : ''}
         </div>
-      </div>${pMode==='timeline' ? timelineHtml(list) : `<div class="grid">${list.map(posterCard).join('')}</div>`}`;
+      </div>${relHtml}${pMode==='timeline' ? timelineHtml(list) : `<div class="grid">${list.map(posterCard).join('')}</div>`}`;
       bindNav(view);
       document.getElementById('p-back').onclick = goBack;
       document.getElementById('p-tl').onclick = () => { pMode = pMode === 'timeline' ? 'grid' : 'timeline'; paint(); };
