@@ -117,7 +117,7 @@
     </div>`;
   }
 
-  function landCard(item, subtitleOverride = null, badgeText = null) {
+  function landCard(item, subtitleOverride = null, badgeText = null, removable = false) {
     const img = API.thumbImg(item, 640);
     const pct = item.UserData?.PlayedPercentage || ((item.RunTimeTicks && item.UserData?.PlaybackPositionTicks) ? (item.UserData.PlaybackPositionTicks / item.RunTimeTicks) * 100 : 0);
     const title = item.Type === 'Episode' && item.SeriesName ? `${item.SeriesName} T${item.ParentIndexNumber||1}·E${item.IndexNumber||1}` : item.Name;
@@ -128,6 +128,7 @@
         ${img ? `<img loading="lazy" src="${esc(img)}" alt="${esc(title)}">` : ''}
         <div class="land-scrim"></div>
         ${badge ? `<div class="land-pill">${esc(badge.toUpperCase())}</div>` : ''}
+        ${removable ? `<button type="button" class="land-remove-btn" data-remove-resume="${esc(item.Id)}" title="Quitar de Seguir viendo">×</button>` : ''}
         <div class="land-info"><div class="t">${esc(title)}</div><div class="s">${esc(sub)}</div></div>
         ${pct > 2 && !item.UserData?.Played ? `<div class="progress-bar"><div class="progress-fill" style="width:${Math.min(100, pct)}%"></div></div>` : ''}
       </div>
@@ -351,7 +352,7 @@
           ${d.seasonalItems.length ? sectionHtml(d.seasonalTitle, API.state.lang==='en'?'SEASONAL':'TEMPORADA', d.seasonalItems.map(posterCard).join('')) : ''}
           ${d.awardsItems?.length ? sectionHtml(d.awardsTitle, d.awardsEyebrow, d.awardsItems.map(posterCard).join('')) : ''}
           ${d.festItems.length ? sectionHtml(d.fest.t, d.fest.s, d.festItems.map(posterCard).join('')) : ''}
-          ${d.resume.length ? sectionHtml(t.resume, t.resumeEye, d.resume.map(i => landCard(i)).join('')) : ''}
+          ${d.resume.length ? sectionHtml(t.resume, t.resumeEye, d.resume.map(i => landCard(i, null, null, true)).join('')) : ''}
           ${d.nextUp.length ? sectionHtml(t.nextUp, 'SERIES', d.nextUp.map(i => landCard(i)).join('')) : ''}
           ${d.collections.length ? sectionHtml(t.collections, API.state.lang==='en'?'SELECTION':'SELECCIÓN', d.collections.map(posterCard).join(''), `<button class="btn ghost" data-nav="collections">${esc(t.seeAll)}</button>`) : ''}
           ${d.latestMovies.length ? sectionHtml(t.latestMovies, t.latestMoviesEye, d.latestMovies.map(posterCard).join(''), `<button class="btn ghost" data-nav="catalog">${esc(t.exploreCatalog)}</button>`) : ''}
@@ -359,6 +360,17 @@
           ${d.latestSeries.length ? sectionHtml(t.latestSeries, 'SERIES', d.latestSeries.map(posterCard).join('')) : ''}`;
 
         bindNav(view);
+        view.querySelectorAll('[data-remove-resume]').forEach(btn => {
+          btn.addEventListener('click', async (e) => {
+            e.stopPropagation();
+            const rid = btn.dataset.removeResume;
+            try { await API.removeFromResume(rid); } catch {}
+            d.resume = d.resume.filter(x => x.Id !== rid);
+            API.saveHomeCache(d);
+            paint();
+            toast(API.state.lang === 'en' ? 'Removed from Continue Watching' : 'Quitado de Seguir viendo');
+          });
+        });
         const bindHero = () => {
           const cur = d.heroItems[heroIdx % d.heroItems.length];
           if (!cur) return;
@@ -1027,7 +1039,7 @@
       <div class="card-panel">
         <div class="eyebrow">${esc(t.licenseSection)}</div>
         <div>GNU General Public License v3.0 (GPL-3.0)</div>
-        <div style="font-size:13px;color:var(--text-sec)">Cinefin Web v1.4.0 · Código fuente: <a href="https://github.com/bjlv00/cinefin-web" target="_blank" rel="noopener">github.com/bjlv00/cinefin-web</a></div>
+        <div style="font-size:13px;color:var(--text-sec)">Cinefin Web v1.4.1 · Código fuente: <a href="https://github.com/bjlv00/cinefin-web" target="_blank" rel="noopener">github.com/bjlv00/cinefin-web</a></div>
         <div style="font-size:12px;color:var(--text-muted)">Incluye hls.js (Apache 2.0). Cliente independiente no afiliado con Jellyfin.</div>
       </div>
     </div>`;

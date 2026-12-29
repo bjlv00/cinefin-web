@@ -251,6 +251,7 @@
     getCollectionsForItem: (id) => req(`/Users/${state.userId}/Items?` + qs({ IncludeItemTypes: 'BoxSet', Recursive: true, ListItemIds: id, Fields: DEFAULT_FIELDS, Limit: 30 })).then(r => r.Items || []).catch(() => []),
     toggleFav: (id, cur) => req(`/Users/${state.userId}/FavoriteItems/${id}`, { method: cur ? 'DELETE' : 'POST' }),
     togglePlayed: (id, cur) => req(`/Users/${state.userId}/PlayedItems/${id}`, { method: cur ? 'DELETE' : 'POST' }),
+    removeFromResume: (id) => req(`/Users/${state.userId}/Items/${id}/UserData`, { method: 'POST', body: JSON.stringify({ PlaybackPositionTicks: 0 }) }),
 
     async getHomeFeed() {
       const uid = state.userId;
@@ -264,15 +265,24 @@
       ]);
 
       const discovery = [...new Map([...pool, ...latestMovies].map(m => [m.Id, m])).values()];
-      const heroPool = latestMovies.slice(0, 20)
-        .sort((a, b) => (b.CommunityRating || 0) - (a.CommunityRating || 0))
-        .filter(m => m.BackdropImageTags?.length)
-        .slice(0, 6);
+      const now = new Date();
+      // Deterministic daily rotation seeded by YYYYMMDD keeping high-IMDb quality criteria
+      const daySeed = now.getFullYear() * 10000 + (now.getMonth() + 1) * 100 + now.getDate();
+      const seededRand = (s) => { let x = Math.sin(s) * 10000; return x - Math.floor(x); };
+      const recentCurated = latestMovies.filter(m => m.BackdropImageTags?.length && (m.CommunityRating || 0) >= 6.8)
+        .sort((a, b) => (b.CommunityRating || 0) - (a.CommunityRating || 0)).slice(0, 20);
+      const acclaimedPool = discovery.filter(m => m.BackdropImageTags?.length && (m.CommunityRating || 0) >= 7.5)
+        .sort((a, b) => (b.CommunityRating || 0) - (a.CommunityRating || 0)).slice(0, 30);
+      const heroCandidates = [...new Map([...recentCurated, ...acclaimedPool].map(m => [m.Id, m])).values()];
+      const heroPool = [...heroCandidates].sort((a, b) => {
+        const ha = seededRand(daySeed + [...a.Id].reduce((acc, c) => acc + c.charCodeAt(0), 0));
+        const hb = seededRand(daySeed + [...b.Id].reduce((acc, c) => acc + c.charCodeAt(0), 0));
+        return ha - hb;
+      }).slice(0, 6);
 
       const hiddenGems = discovery.filter(m => !m.UserData?.Played && (m.CommunityRating || 0) >= 7.7)
         .sort((a, b) => (b.CommunityRating || 0) - (a.CommunityRating || 0)).slice(0, 16);
 
-      const now = new Date();
       const mmdd = `-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
       const anniversaries = discovery.filter(m => (m.PremiereDate || '').includes(mmdd)).slice(0, 14);
 

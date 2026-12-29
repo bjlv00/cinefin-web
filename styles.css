@@ -407,6 +407,16 @@ button, input, select { font-family: inherit; }
 .land-info { position: absolute; left: 12px; right: 12px; bottom: 10px; }
 .land-info .t { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .land-info .s { font-size: 11px; color: var(--text-sec); }
+.land-remove-btn {
+  position: absolute; top: 8px; right: 8px; z-index: 4;
+  width: 26px; height: 26px; border-radius: 50%;
+  border: 1px solid rgba(255,255,255,0.28);
+  background: rgba(6,6,8,0.82); color: var(--text);
+  font-size: 14px; line-height: 1; font-weight: 700;
+  display: grid; place-items: center; cursor: pointer;
+  transition: background 140ms, border-color 140ms, color 140ms;
+}
+.land-remove-btn:hover { background: var(--danger); border-color: var(--danger); color: #fff; }
 
 .person-card { width: 106px; min-width: 106px; text-align: center; cursor: pointer; }
 .person-avatar {
