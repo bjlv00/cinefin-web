@@ -465,6 +465,49 @@ button, input, select { font-family: inherit; }
 .bar-track { height: 5px; background: var(--highlight); border-radius: 3px; overflow: hidden; }
 .bar-fill { height: 100%; background: var(--accent); }
 
+/* Timeline (#5) */
+.timeline { display: flex; flex-direction: column; gap: 26px; padding: 12px 36px 24px; }
+.tl-year-group { display: flex; gap: 20px; align-items: flex-start; border-left: 2px solid rgba(196,162,111,0.32); padding-left: 18px; position: relative; }
+.tl-year-group::before { content: ''; position: absolute; left: -6px; top: 8px; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
+.tl-year-col { min-width: 74px; }
+.tl-year-badge { font-size: 22px; font-weight: 800; color: var(--accent-focus); line-height: 1; }
+.tl-year-count { font-size: 10px; color: var(--text-muted); font-weight: 700; margin-top: 4px; text-transform: uppercase; letter-spacing: 0.8px; }
+.tl-grid { flex: 1; display: grid; grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); gap: 14px; }
+.tl-grid .poster-card { width: 100%; min-width: 0; }
+
+/* Double Feature (#1) & Next Episode (#7) */
+.double-feature-card {
+  margin: 18px 36px 0;
+  display: flex; gap: 16px; align-items: center;
+  background: linear-gradient(120deg, rgba(196,162,111,0.10), var(--surface));
+  border: 1px solid rgba(196,162,111,0.35);
+  border-radius: 12px; padding: 16px 20px;
+}
+.df-poster { width: 76px; min-width: 76px; aspect-ratio: 2/3; border-radius: 6px; overflow: hidden; background: var(--elevated); cursor: pointer; }
+.df-poster img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.df-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.df-title { font-size: 17px; font-weight: 700; color: var(--text); }
+.df-meta { font-size: 12.5px; color: var(--accent-focus); }
+
+/* Pause Cast (#12) & Volume OSD (#6) */
+.pause-cast-row { display: flex; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
+.pause-cast-item { display: flex; align-items: center; gap: 7px; background: rgba(255,255,255,0.06); border: 1px solid var(--border); border-radius: 20px; padding: 3px 10px 3px 3px; cursor: pointer; transition: border-color 140ms; }
+.pause-cast-item:hover { border-color: var(--accent-focus); }
+.pause-cast-item img, .pause-cast-ph { width: 26px; height: 26px; border-radius: 50%; object-fit: cover; background: var(--elevated); display: grid; place-items: center; font-size: 11px; color: var(--text-muted); }
+.pause-cast-name { font-size: 11.5px; font-weight: 600; color: var(--text); }
+.vol-osd {
+  position: fixed; top: 82px; left: 50%; transform: translateX(-50%);
+  z-index: 220; background: rgba(13,14,18,0.92); border: 1px solid var(--accent);
+  color: var(--accent-focus); padding: 8px 16px; border-radius: 20px;
+  font-size: 13px; font-weight: 700; pointer-events: none;
+}
+.next-ep-overlay {
+  position: fixed; right: 28px; bottom: 130px; z-index: 215;
+  background: rgba(13,14,18,0.94); border: 1px solid var(--accent);
+  border-radius: 12px; padding: 14px 18px; width: 320px;
+  display: flex; flex-direction: column; gap: 8px;
+}
+
 /* Film reel loader */
 .loader-wrap { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; min-height: 55vh; color: var(--text-sec); font-size: 14px; }
 .reel-svg { animation: spin 2.6s linear infinite, breathe 1.4s ease-in-out infinite alternate; }

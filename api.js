@@ -31,6 +31,8 @@
       subtitleMode: 'smart',
       preferredSubtitleLang: 'spa',
       subtitleSize: 22,
+      creditsCountdownSeconds: 30,
+      itemTrackPrefs: {},
       elementumEnabled: false,
       elementumUrl: '',
       elementumUser: '',
@@ -142,6 +144,32 @@
       return i < 0;
     },
     inWatchlist: (id) => state.watchlist.includes(id),
+    getItemTrackPref(itemId, seriesId) {
+      const map = state.itemTrackPrefs || {};
+      return map[itemId] || (seriesId ? map['series-' + seriesId] : null) || null;
+    },
+    saveItemTrackPref(itemId, seriesId, patch) {
+      const map = Object.assign({}, state.itemTrackPrefs || {});
+      const prev = map[itemId] || {};
+      map[itemId] = Object.assign({}, prev, patch, { updatedAt: Date.now() });
+      if (seriesId) {
+        const sp = map['series-' + seriesId] || {};
+        map['series-' + seriesId] = Object.assign({}, sp, patch, { updatedAt: Date.now() });
+      }
+      state.itemTrackPrefs = map;
+      save();
+    },
+    downloadUrl(itemId, mediaSourceId) {
+      const base = normalizeUrl(state.serverUrl);
+      const tok = encodeURIComponent(state.accessToken);
+      const ms = mediaSourceId ? `&MediaSourceId=${encodeURIComponent(mediaSourceId)}` : '';
+      return `${base}/Videos/${itemId}/stream?static=true${ms}&api_key=${tok}`;
+    },
+    hasAward(item) {
+      const hay = `${(item.Tags||[]).join(' ')} ${(item.Taglines||[]).join(' ')} ${item.Overview||''}`.toLowerCase();
+      if (!hay.trim()) return false;
+      return /palma de oro|palme d'or|le[oó]n de oro|golden lion|oso de oro|golden bear|concha de oro|golden shell|premio oscar|premios oscar|óscar|academy award|premio goya|premios goya|globo de oro|golden globe|bafta|premio c[eé]sar|festival de cannes|cannes|venecia|venice film festival|san sebasti[aá]n|donostia|berlinale|sundance/.test(hay);
+    },
     countryEs, fmtRuntime, fmtRemaining, fmtEndsAt, fmtDurSec,
     primaryImg, backdropImg, thumbImg, logoImg,
     personImg: (id, tag) => imgUrl(id, 'Primary', tag, 260),
@@ -305,27 +333,29 @@
       return { heroItems: heroPool.length ? heroPool : latestMovies.slice(0,5), resume, nextUp, watchlistItems, hiddenGems, anniversaries, seasonalTitle, seasonalItems, awardsTitle, awardsEyebrow, awardsItems, fest, festItems, collections, latestMovies: latestMovies.slice(0,20), colRows, latestSeries };
     },
 
-    async getPlaybackPlan(itemId, startTicks = 0, forceTranscode = false, mediaSourceId = null) {
+    async getPlaybackPlan(itemId, startTicks = 0, forceTranscode = false, mediaSourceId = null, audioStreamIndex = null) {
       const maxBr = (state.maxBitrateMbps || 25) * 1000000;
-      const dp = state.preferDirectPlay && !forceTranscode;
+      const dp = state.preferDirectPlay && !forceTranscode && audioStreamIndex == null;
+      const reqBody = {
+        UserId: state.userId,
+        MaxStreamingBitrate: maxBr,
+        StartTimeTicks: startTicks,
+        MediaSourceId: mediaSourceId,
+        EnableDirectPlay: dp,
+        EnableDirectStream: dp,
+        EnableTranscoding: true,
+        DeviceProfile: {
+          Name: 'Cinefin Web',
+          MaxStreamingBitrate: maxBr,
+          DirectPlayProfiles: [{ Container: 'mp4,webm,mov,m4v', Type: 'Video', VideoCodec: 'h264,vp9,vp8,av1', AudioCodec: 'aac,mp3,opus,flac,vorbis' }],
+          TranscodingProfiles: [{ Container: 'ts', Type: 'Video', VideoCodec: 'h264', AudioCodec: 'aac,mp3', Protocol: 'hls', Context: 'Streaming', MaxAudioChannels: '2' }],
+          SubtitleProfiles: [{ Format: 'vtt', Method: 'External' }, { Format: 'srt', Method: 'External' }]
+        }
+      };
+      if (audioStreamIndex != null) reqBody.AudioStreamIndex = audioStreamIndex;
       const info = await req(`/Items/${itemId}/PlaybackInfo?UserId=${state.userId}`, {
         method: 'POST',
-        body: JSON.stringify({
-          UserId: state.userId,
-          MaxStreamingBitrate: maxBr,
-          StartTimeTicks: startTicks,
-          MediaSourceId: mediaSourceId,
-          EnableDirectPlay: dp,
-          EnableDirectStream: dp,
-          EnableTranscoding: true,
-          DeviceProfile: {
-            Name: 'Cinefin Web',
-            MaxStreamingBitrate: maxBr,
-            DirectPlayProfiles: [{ Container: 'mp4,webm,mov,m4v', Type: 'Video', VideoCodec: 'h264,vp9,vp8,av1', AudioCodec: 'aac,mp3,opus,flac,vorbis' }],
-            TranscodingProfiles: [{ Container: 'ts', Type: 'Video', VideoCodec: 'h264', AudioCodec: 'aac,mp3', Protocol: 'hls', Context: 'Streaming', MaxAudioChannels: '2' }],
-            SubtitleProfiles: [{ Format: 'vtt', Method: 'External' }, { Format: 'srt', Method: 'External' }]
-          }
-        })
+        body: JSON.stringify(reqBody)
       });
       const src = (mediaSourceId && info.MediaSources.find(s => s.Id === mediaSourceId)) || info.MediaSources[0];
       if (!src) throw new Error('Sin fuente de vídeo');
@@ -336,13 +366,18 @@
         ? (src.TranscodingUrl.startsWith('http') ? src.TranscodingUrl : base + src.TranscodingUrl)
         : `${base}/Videos/${itemId}/stream?static=true&MediaSourceId=${encodeURIComponent(src.Id)}&api_key=${tok}`;
       const isHls = url.includes('.m3u8');
+      const audios = (src.MediaStreams || []).filter(s => s.Type === 'Audio').map(s => ({
+        index: s.Index,
+        lang: s.Language || '',
+        label: s.DisplayTitle || s.Language?.toUpperCase() || `Audio ${s.Index}`
+      }));
       const subs = (src.MediaStreams || []).filter(s => s.Type === 'Subtitle' && (s.IsTextSubtitleStream || s.IsExternal)).map(s => ({
         index: s.Index, label: s.DisplayTitle || s.Language?.toUpperCase() || `Sub ${s.Index}`,
         lang: s.Language || 'es',
         isForced: Boolean(s.IsForced) || /forced|forzad|\bforz\b|signs|songs|carteles|letreros/i.test(s.DisplayTitle || ''),
         url: `${base}/Videos/${itemId}/${src.Id}/Subtitles/${s.Index}/0/Stream.vtt?api_key=${tok}`
       }));
-      return { url, isHls, method: transcode && src.TranscodingUrl ? 'Transcode HLS' : 'Direct Play', source: src, playSessionId: info.PlaySessionId, subs };
+      return { url, isHls, method: transcode && src.TranscodingUrl ? 'Transcode HLS' : 'Direct Play', source: src, playSessionId: info.PlaySessionId, audios, subs, selectedAudioIndex: audioStreamIndex ?? src.DefaultAudioStreamIndex ?? audios[0]?.index ?? null };
     },
     reportStart: (itemId, plan, ticks) => req('/Sessions/Playing', { method: 'POST', body: JSON.stringify({ ItemId: itemId, MediaSourceId: plan.source.Id, PlaySessionId: plan.playSessionId, PositionTicks: ticks }) }).catch(() => {}),
     reportProgress: (itemId, plan, ticks, paused) => req('/Sessions/Playing/Progress', { method: 'POST', body: JSON.stringify({ ItemId: itemId, MediaSourceId: plan.source.Id, PlaySessionId: plan.playSessionId, PositionTicks: ticks, IsPaused: paused }) }).catch(() => {}),
