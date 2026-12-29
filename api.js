@@ -32,6 +32,7 @@
       preferredSubtitleLang: 'spa',
       subtitleSize: 22,
       creditsCountdownSeconds: 30,
+      defaultSearchSource: 'jellyfin', // 'jellyfin' | 'elementum'
       itemTrackPrefs: {},
       elementumEnabled: false,
       elementumUrl: '',
@@ -218,6 +219,20 @@
     getSeasons: (id) => req(`/Shows/${id}/Seasons?UserId=${state.userId}&Fields=Overview,PrimaryImageTag`).then(r => r.Items || []),
     getEpisodes: (id, sid) => req(`/Shows/${id}/Episodes?` + qs({ UserId: state.userId, SeasonId: sid || undefined, Fields: 'Overview,PrimaryImageTag,RunTimeTicks,DateCreated,PremiereDate' })).then(r => r.Items || []),
     getPersons: (term, type, limit = 30) => req('/Persons?' + qs({ UserId: state.userId, SearchTerm: term, PersonTypes: type, Limit: limit, Fields: 'PrimaryImageTag' })).then(r => r.Items || []),
+    getPersonDetail: (id) => req(`/Users/${state.userId}/Items/${id}?Fields=Overview,PremiereDate,EndDate,ProductionLocations,PrimaryImageTag`).catch(() => null),
+    // Jellyfin SyncPlay (Ver en grupo)
+    syncPlayList: () => req('/SyncPlay/List').then(r => Array.isArray(r) ? r : (r?.Items || [])).catch(() => []),
+    syncPlayNew: (groupName) => req('/SyncPlay/New', { method: 'POST', body: JSON.stringify({ GroupName: groupName || 'Cinefin' }) }),
+    syncPlayJoin: (groupId) => req('/SyncPlay/Join', { method: 'POST', body: JSON.stringify({ GroupId: groupId }) }),
+    syncPlayLeave: () => req('/SyncPlay/Leave', { method: 'POST' }).catch(() => {}),
+    syncPlayPause: () => req('/SyncPlay/Pause', { method: 'POST' }).catch(() => {}),
+    syncPlayUnpause: () => req('/SyncPlay/Unpause', { method: 'POST' }).catch(() => {}),
+    syncPlaySeek: (positionTicks) => req('/SyncPlay/Seek', { method: 'POST', body: JSON.stringify({ PositionTicks: Math.max(0, Math.floor(positionTicks)) }) }).catch(() => {}),
+    syncPlayStop: () => req('/SyncPlay/Stop', { method: 'POST' }).catch(() => {}),
+    syncPlaySocketUrl() {
+      const base = normalizeUrl(state.serverUrl).replace(/^http/i, 'ws');
+      return `${base}/socket?api_key=${encodeURIComponent(state.accessToken)}&deviceId=${encodeURIComponent(state.deviceId)}`;
+    },
     async searchAll(query) {
       const q = (query || '').trim();
       if (q.length < 2) return { movies: [], series: [], cols: [], people: [] };

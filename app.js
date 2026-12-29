@@ -15,9 +15,16 @@
   };
 
   let route = { name: 'home' };
+  let navStack = [{ name: 'home' }];
   let heroTimer = null;
+  let heroPaused = false;
   let activeHls = null;
   let activeProgressTimer = null;
+  let syncGroup = null; // { id, name }
+  let syncSocket = null;
+  let syncApplyingRemote = false;
+  let activeSyncHandler = null;
+  let elSettingsExpanded = false;
 
   function T() { return window.CINEFIN_I18N[API.state.lang] || window.CINEFIN_I18N.es; }
   function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
@@ -45,13 +52,108 @@
     return `<div class="loader-wrap">${reelSvg(54)}<div>${esc(msg || T().loading)}</div></div>`;
   }
 
-  function go(name, params = {}) {
+  function go(name, params = {}, isBack = false) {
     clearInterval(heroTimer); heroTimer = null;
-    route = Object.assign({ name }, params);
+    const next = Object.assign({ name }, params);
+    if (!isBack) {
+      const top = navStack[navStack.length - 1];
+      if (!top || top.name !== next.name || top.id !== next.id) navStack.push(next);
+      if (navStack.length > 40) navStack.shift();
+    }
+    route = next;
     const hash = '#' + name + (params.id ? '/' + encodeURIComponent(params.id) : '');
-    if (location.hash !== hash) history.pushState(null, '', hash);
+    if (location.hash !== hash) {
+      try { history.pushState({ cinefin: true }, '', hash); } catch {}
+    }
     render();
     window.scrollTo(0, 0);
+  }
+
+  function goBack() {
+    if (navStack.length > 1) {
+      navStack.pop();
+      const prev = navStack[navStack.length - 1];
+      go(prev.name, Object.assign({}, prev), true);
+    } else {
+      go('home', {}, true);
+    }
+  }
+
+  function ensureSyncSocket() {
+    if (syncSocket && syncSocket.readyState <= 1) return;
+    try {
+      syncSocket = new WebSocket(API.syncPlaySocketUrl());
+      syncSocket.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          if (msg.MessageType === 'SyncPlayCommand' && activeSyncHandler) activeSyncHandler(msg.Data);
+          if (msg.MessageType === 'SyncPlayGroupUpdate') {
+            if (msg.Data?.Type === 'GroupLeft') { syncGroup = null; syncSocket?.close(); syncSocket = null; }
+            else if (msg.Data?.Type === 'GroupJoined' && msg.Data?.Data) {
+              syncGroup = { id: msg.Data.Data.GroupId, name: msg.Data.Data.GroupName || 'Grupo' };
+            }
+          }
+        } catch {}
+      };
+      syncSocket.onclose = () => { syncSocket = null; };
+    } catch {}
+  }
+
+  async function openSyncPlayModal() {
+    const en = API.state.lang === 'en';
+    const draw = async () => {
+      const groups = await API.syncPlayList();
+      modalRoot.innerHTML = `<div class="overlay" id="sp-ov"><div class="modal" style="max-width:520px" onclick="event.stopPropagation()">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <div><div class="eyebrow">SYNCPLAY</div><h2 style="margin:4px 0 0">${en ? 'Watch together' : 'Ver en grupo'}</h2></div>
+          <button class="btn" id="sp-close">✕</button>
+        </div>
+        ${syncGroup ? `<div class="syncplay-group-row">
+          <div><div class="eyebrow">${en ? 'ACTIVE GROUP' : 'GRUPO ACTIVO'}</div><strong>${esc(syncGroup.name)}</strong></div>
+          <button class="btn" id="sp-leave">${en ? 'Leave' : 'Salir'}</button>
+        </div>` : ''}
+        <div style="display:flex;gap:8px">
+          <input id="sp-name" class="input" placeholder="${en ? 'New group name…' : 'Nombre del nuevo grupo…'}" value="${esc((API.state.username || 'Cinefin') + ' · Grupo')}">
+          <button class="btn primary" id="sp-new">${en ? 'Create' : 'Crear'}</button>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px">
+          <div class="eyebrow">${en ? 'ACTIVE GROUPS ON SERVER' : 'GRUPOS ACTIVOS EN EL SERVIDOR'}</div>
+          ${groups.length ? groups.map(g => `<div class="syncplay-group-row">
+            <div><strong>${esc(g.GroupName || g.GroupId)}</strong><div style="font-size:11px;color:var(--text-muted)">${(g.Participants || []).length} ${en ? 'participants' : 'participantes'}</div></div>
+            <button class="btn" data-sp-join="${esc(g.GroupId)}" data-sp-name="${esc(g.GroupName || 'Grupo')}">${en ? 'Join' : 'Unirse'}</button>
+          </div>`).join('') : `<div style="font-size:13px;color:var(--text-muted)">${en ? 'No active groups yet.' : 'No hay grupos activos ahora mismo.'}</div>`}
+        </div>
+      </div></div>`;
+      document.getElementById('sp-ov').onclick = () => modalRoot.innerHTML = '';
+      document.getElementById('sp-close').onclick = () => modalRoot.innerHTML = '';
+      document.getElementById('sp-new').onclick = async () => {
+        const name = document.getElementById('sp-name').value.trim() || 'Cinefin';
+        try {
+          await API.syncPlayNew(name);
+          syncGroup = { id: 'local', name };
+          ensureSyncSocket();
+          toast(en ? `Group "${name}" created` : `Grupo «${name}» creado`);
+          draw();
+        } catch (e) { toast('Error SyncPlay: ' + e.message); }
+      };
+      document.getElementById('sp-leave')?.addEventListener('click', async () => {
+        await API.syncPlayLeave();
+        syncGroup = null;
+        syncSocket?.close(); syncSocket = null;
+        toast(en ? 'Left group' : 'Saliste del grupo');
+        draw();
+      });
+      modalRoot.querySelectorAll('[data-sp-join]').forEach(b => b.onclick = async () => {
+        try {
+          await API.syncPlayJoin(b.dataset.spJoin);
+          syncGroup = { id: b.dataset.spJoin, name: b.dataset.spName };
+          ensureSyncSocket();
+          toast(en ? `Joined "${syncGroup.name}"` : `Unido a «${syncGroup.name}»`);
+          draw();
+        } catch (e) { toast('Error SyncPlay: ' + e.message); }
+      });
+    };
+    draw();
   }
 
   function sidebarHtml(active) {
@@ -345,6 +447,7 @@
       };
 
       const paint = () => {
+        clearInterval(heroTimer); heroTimer = null;
         view.innerHTML = `<div id="hero-slot">${heroHtml()}</div>
           ${d.watchlistItems.length ? sectionHtml(t.watchlist, `${d.watchlistItems.length} ${API.state.lang==='en'?'TITLES':'TÍTULOS'}`, d.watchlistItems.map(posterCard).join('')) : ''}
           ${d.hiddenGems.length ? sectionHtml(t.hiddenGems, t.hiddenGemsEye, d.hiddenGems.map(posterCard).join('')) : ''}
@@ -385,13 +488,19 @@
         };
         bindHero();
 
+        const heroSlotEl = document.getElementById('hero-slot');
+        if (heroSlotEl) {
+          heroSlotEl.onmouseenter = () => { heroPaused = true; };
+          heroSlotEl.onmouseleave = () => { heroPaused = false; };
+        }
         if (d.heroItems.length > 1) {
+          clearInterval(heroTimer);
           heroTimer = setInterval(() => {
-            if (route.name !== 'home' || modalRoot.innerHTML) return;
+            if (route.name !== 'home' || modalRoot.innerHTML || heroPaused) return;
             heroIdx = (heroIdx + 1) % d.heroItems.length;
             const slot = document.getElementById('hero-slot');
             if (slot) { slot.innerHTML = heroHtml(); bindHero(); }
-          }, 9000);
+          }, 15000);
         }
       };
       if (d) {
@@ -442,7 +551,7 @@
       <div style="margin-top:18px"><div class="eyebrow">${esc(t.collections.toUpperCase())} · ${items.length}</div><h1 style="margin:4px 0 8px">${esc(col.Name)}</h1>
       ${col.Overview ? `<p style="color:var(--text-sec);max-width:760px">${esc(col.Overview)}</p>` : ''}</div>
     </div><div class="grid">${items.map(posterCard).join('')}</div>`;
-    document.getElementById('btn-back').onclick = () => history.back();
+    document.getElementById('btn-back').onclick = () => goBack();
     bindNav(view);
   }
 
@@ -647,14 +756,26 @@
 
   async function renderSearch(view) {
     const t = T();
+    const hasEl = !!(API.state.elementumEnabled && API.state.elementumUrl);
+    let source = (hasEl && API.state.defaultSearchSource === 'elementum') ? 'elementum' : 'jellyfin';
     const directors = await API.getPersons(undefined, 'Director', 24).catch(() => []);
     view.innerHTML = `<div class="page-pad">
       <div class="eyebrow">PELÍCULAS · COLECCIONES · DIRECTORES</div>
       <h1 style="margin:4px 0 14px">${esc(t.navSearch)}</h1>
-      <input id="srch-inp" class="input" style="max-width:560px" placeholder="${esc(t.searchPlaceholder)}" autofocus>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <input id="srch-inp" class="input" style="max-width:520px;flex:1" placeholder="${esc(t.searchPlaceholder)}" autofocus>
+        ${hasEl ? `<div class="chips" style="padding:0">
+          <button class="chip ${source==='jellyfin'?'active':''}" id="srch-src-jf">Jellyfin</button>
+          <button class="chip ${source==='elementum'?'active':''}" id="srch-src-el">Elementum</button>
+        </div>` : ''}
+      </div>
     </div><div id="srch-res"></div>`;
     const resEl = document.getElementById('srch-res');
     const drawDirs = () => {
+      if (source === 'elementum') {
+        resEl.innerHTML = `<div class="loader-wrap" style="min-height:30vh">${API.state.lang==='en'?'Type at least 2 characters to search Elementum':'Escribe al menos 2 letras para buscar en Elementum'}</div>`;
+        return;
+      }
       resEl.innerHTML = directors.length ? sectionHtml('Directores en tu videoteca', 'AUTOR', directors.map(p => {
         const img = API.personImg(p.Id, p.ImageTags?.Primary);
         return `<div class="person-card" data-open-person="${esc(p.Id)}" data-person-name="${esc(p.Name)}">
@@ -664,14 +785,29 @@
       }).join('')) : '';
       bindNav(resEl);
     };
-    drawDirs();
     let timer;
-    document.getElementById('srch-inp').oninput = (e) => {
+    const runSearch = (q) => {
       clearTimeout(timer);
-      const q = e.target.value.trim();
       if (q.length < 2) return drawDirs();
-      resEl.innerHTML = loaderHtml('Buscando…');
+      resEl.innerHTML = loaderHtml(source === 'elementum' ? 'Buscando en Elementum…' : 'Buscando…');
       timer = setTimeout(async () => {
+        if (source === 'elementum') {
+          const [movies, shows] = await Promise.all([
+            API.elSearch(q, 'movie', API.state.lang).catch(() => []),
+            API.elSearch(q, 'show', API.state.lang).catch(() => [])
+          ]);
+          const cardEl = (it) => `<div class="poster-card" data-nav="elementum">
+            <div class="poster-frame">${it.posterUrl ? `<img loading="lazy" src="${esc(it.posterUrl)}">` : `<div class="poster-placeholder">${esc(it.title)}</div>`}</div>
+            <div class="card-title">${esc(it.title)}</div>
+            <div class="card-meta"><span>${it.year || ''}${it.rating ? ` · ★ ${it.rating.toFixed(1)}` : ''}</span></div>
+          </div>`;
+          resEl.innerHTML = [
+            movies.length ? sectionHtml('Elementum · Películas', `${movies.length}`, movies.map(cardEl).join('')) : '',
+            shows.length ? sectionHtml('Elementum · Series', `${shows.length}`, shows.map(cardEl).join('')) : ''
+          ].join('') || `<div class="loader-wrap">Sin resultados en Elementum para «${esc(q)}»</div>`;
+          bindNav(resEl);
+          return;
+        }
         const { movies, series, cols, people } = await API.searchAll(q);
         resEl.innerHTML = [
           people.length ? sectionHtml(API.state.lang==='en'?'Directors & cast (open filmography)':'Directores e intérpretes (ver filmografía)', `${people.length} ${API.state.lang==='en'?'PROFILES':'PERFILES'}`, people.map(p => `<div class="person-card" data-open-person="${esc(p.Id)}" data-person-name="${esc(p.Name)}"><div class="person-avatar">${API.personImg(p.Id, p.ImageTags?.Primary) ? `<img src="${esc(API.personImg(p.Id, p.ImageTags?.Primary))}">` : '●'}</div><div class="person-name">${esc(p.Name)}</div><div class="person-role">${API.state.lang==='en'?'View profile ›':'Ver ficha ›'}</div></div>`).join('')) : '',
@@ -682,6 +818,21 @@
         bindNav(resEl);
       }, 300);
     };
+    drawDirs();
+    const inp = document.getElementById('srch-inp');
+    inp.oninput = (e) => runSearch(e.target.value.trim());
+    document.getElementById('srch-src-jf')?.addEventListener('click', () => {
+      source = 'jellyfin';
+      document.getElementById('srch-src-jf').classList.add('active');
+      document.getElementById('srch-src-el')?.classList.remove('active');
+      runSearch(inp.value.trim());
+    });
+    document.getElementById('srch-src-el')?.addEventListener('click', () => {
+      source = 'elementum';
+      document.getElementById('srch-src-el').classList.add('active');
+      document.getElementById('srch-src-jf')?.classList.remove('active');
+      runSearch(inp.value.trim());
+    });
   }
 
   async function renderDetail(view, id) {
@@ -803,6 +954,7 @@
               <button class="btn" id="dt-play-sub">${esc(t.playSub)}</button>
               ${(item.UserData?.PlaybackPositionTicks || 0) > 600000000 ? `<button class="btn" id="dt-play-start">↺ ${esc(t.fromStart)}</button>` : ''}
               ${!isSeries ? `<a class="btn" id="dt-dl" href="${esc(API.downloadUrl(item.Id, selectedSrc))}" download="${esc(`${item.Name}${item.ProductionYear ? ' ('+item.ProductionYear+')' : ''}.${item.MediaSources?.[0]?.Container || 'mkv'}`)}">↓ ${esc(t.download)}</a>` : ''}
+              <button class="btn" id="dt-sync">${syncGroup ? `👥 ${esc(syncGroup.name)}` : (API.state.lang==='en'?'👥 Watch together':'👥 Ver en grupo')}</button>
               <a class="btn" target="_blank" rel="noopener" href="${esc(trailerUrl)}">▷ ${esc(t.trailer)}</a>
               <button class="btn" id="dt-wl">${esc(wlLabel())}</button>
               <button class="btn" id="dt-fav">${item.UserData?.IsFavorite ? '♥ ' + esc(t.inFavorites) : '♡ ' + esc(t.favorite)}</button>
@@ -864,7 +1016,12 @@
     bindSeasonTabs();
     document.getElementById('dt-next-ep-play')?.addEventListener('click', () => nextUnwatchedEp && openPlayer(nextUnwatchedEp, null, false));
     document.getElementById('dt-next-ep-thumb')?.addEventListener('click', () => nextUnwatchedEp && openPlayer(nextUnwatchedEp, null, false));
-    document.getElementById('dt-back').onclick = () => history.back();
+    document.getElementById('dt-back').onclick = goBack;
+    document.getElementById('dt-sync')?.addEventListener('click', openSyncPlayModal);
+    // Smart initial focus: Movie -> Play Spanish; non-Spanish Series -> Play with Subtitles
+    const isSpanishCountry = (item.ProductionLocations || []).some(l => /spain|españa|mexico|méxico|argentina/i.test(l));
+    const focusTarget = (isSeries && !isSpanishCountry) ? document.getElementById('dt-play-sub') : document.getElementById('dt-play-es');
+    setTimeout(() => focusTarget?.focus?.(), 60);
     document.getElementById('dt-go-series')?.addEventListener('click', () => go('detail', { id: item.SeriesId }));
     document.getElementById('dt-series-chip')?.addEventListener('click', () => go('detail', { id: item.SeriesId }));
     view.querySelectorAll('[data-src]').forEach(b => b.onclick = () => {
@@ -897,16 +1054,46 @@
 
   async function renderPerson(view, id, name) {
     const t = T();
-    const res = await API.getItems({ IncludeItemTypes: 'Movie,Series', PersonIds: id, SortBy: 'ProductionYear,SortName', SortOrder: 'Descending', Limit: 150 });
+    const [res, bio] = await Promise.all([
+      API.getItems({ IncludeItemTypes: 'Movie,Series', PersonIds: id, SortBy: 'ProductionYear,SortName', SortOrder: 'Descending', Limit: 180 }),
+      API.getPersonDetail(id)
+    ]);
     const all = res.Items || [];
     const byRole = (role) => all.filter(m => (m.People || []).some(p => p.Id === id && p.Type === role));
     const dirs = byRole('Director'), writers = byRole('Writer'), actors = byRole('Actor');
+    const photo = API.personImg(id, bio?.ImageTags?.Primary);
+    const fmtDate = (iso) => {
+      if (!iso) return '';
+      const d = new Date(iso);
+      return isNaN(d.getTime()) ? iso.slice(0, 10) : d.toLocaleDateString(API.state.lang === 'en' ? 'en-US' : 'es-ES', { year: 'numeric', month: 'long', day: 'numeric' });
+    };
+    const birthDate = bio?.PremiereDate ? new Date(bio.PremiereDate) : null;
+    const deathDate = bio?.EndDate ? new Date(bio.EndDate) : null;
+    let ageStr = '';
+    if (birthDate && !isNaN(birthDate.getTime())) {
+      const ref = (deathDate && !isNaN(deathDate.getTime())) ? deathDate : new Date();
+      let age = ref.getFullYear() - birthDate.getFullYear();
+      const m = ref.getMonth() - birthDate.getMonth();
+      if (m < 0 || (m === 0 && ref.getDate() < birthDate.getDate())) age--;
+      if (age > 0 && age < 130) ageStr = deathDate ? `${birthDate.getFullYear()}–${deathDate.getFullYear()} (${age} ${API.state.lang==='en'?'yrs':'años'})` : `${age} ${API.state.lang==='en'?'years old':'años'}`;
+    }
+    const birthplace = (bio?.ProductionLocations || []).map(API.countryEs).filter(Boolean).join(', ');
+    const bioMeta = [birthDate && !isNaN(birthDate.getTime()) ? fmtDate(bio.PremiereDate) : '', ageStr, birthplace].filter(Boolean).join(' · ');
+    const bioText = (bio?.Overview || '').trim();
     let rf = 'ALL', pMode = 'grid';
     const paint = () => {
       const list = rf === 'DIR' ? dirs : rf === 'WRI' ? writers : rf === 'ACT' ? actors : all;
       view.innerHTML = `<div class="page-pad"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><button class="btn" id="p-back">← ${esc(t.back)}</button><button class="btn ${pMode==='timeline'?'primary':''}" id="p-tl">${pMode==='timeline' ? '⊞ ' + esc(t.gridView) : '◷ ' + esc(t.timelineView)}</button></div>
-        <div style="margin-top:16px"><div class="eyebrow">${list.length} TÍTULOS</div><h1 style="margin:4px 0 12px">${esc(name || 'Filmografía')}</h1></div>
-        <div class="chips">
+        <div class="person-bio-header">
+          <div class="person-bio-photo">${photo ? `<img src="${esc(photo)}" alt="${esc(name || '')}">` : '●'}</div>
+          <div style="flex:1;min-width:0">
+            <div class="eyebrow">${list.length} TÍTULOS</div>
+            <h1 style="margin:4px 0 2px">${esc(bio?.Name || name || 'Filmografía')}</h1>
+            ${bioMeta ? `<div class="person-bio-meta">${esc(bioMeta)}</div>` : ''}
+            ${bioText ? `<div class="person-bio-text">${esc(bioText)}</div>` : ''}
+          </div>
+        </div>
+        <div class="chips" style="margin-top:16px">
           <button class="chip ${rf==='ALL'?'active':''}" data-rf="ALL">Todo (${all.length})</button>
           ${dirs.length ? `<button class="chip ${rf==='DIR'?'active':''}" data-rf="DIR">Como director (${dirs.length})</button>` : ''}
           ${writers.length ? `<button class="chip ${rf==='WRI'?'active':''}" data-rf="WRI">Como guionista (${writers.length})</button>` : ''}
@@ -914,7 +1101,7 @@
         </div>
       </div>${pMode==='timeline' ? timelineHtml(list) : `<div class="grid">${list.map(posterCard).join('')}</div>`}`;
       bindNav(view);
-      document.getElementById('p-back').onclick = () => history.back();
+      document.getElementById('p-back').onclick = goBack;
       document.getElementById('p-tl').onclick = () => { pMode = pMode === 'timeline' ? 'grid' : 'timeline'; paint(); };
       view.querySelectorAll('[data-rf]').forEach(b => b.onclick = () => { rf = b.dataset.rf; paint(); });
     };
@@ -964,7 +1151,7 @@
         <div class="card-panel"><div class="eyebrow">DÉCADAS FAVORITAS</div>${bar(topDec)}</div>
       </div>
     </div>`;
-    document.getElementById('sum-back').onclick = () => history.back();
+    document.getElementById('sum-back').onclick = () => goBack();
   }
 
   function renderSettings(view) {
@@ -1003,32 +1190,16 @@
         <div class="setting-group"><h4>${esc(t.creditsCountdown)}</h4><div class="chips wrap">
           ${[0,15,30,45,60,90].map(sec => `<button class="chip ${(st.creditsCountdownSeconds??30)===sec?'active':''}" data-cc="${sec}">${sec===0?'Off':`${sec}s`}</button>`).join('')}
         </div></div>
-      </div>
-
-      <div class="card-panel">
-        <div class="eyebrow">${API.state.lang==='en'?'ELEMENTUM (OPTIONAL)':'ELEMENTUM (OPCIONAL)'}</div>
-        <div style="font-size:13px;color:var(--text-sec)">${API.state.lang==='en'?'Separate tab from Jellyfin. Menu icon only appears when enabled with your own server URL. No indexers are bundled.':'Sección separada de Jellyfin. El icono del menú solo aparece si está activado y configurado con la URL de tu servidor. No incluye indexadores.'}</div>
-        <div class="chips wrap">
-          <button class="chip ${!st.elementumEnabled?'active':''}" data-el-en="0">${API.state.lang==='en'?'Disabled':'Desactivado'}</button>
-          <button class="chip ${st.elementumEnabled?'active':''}" data-el-en="1">${API.state.lang==='en'?'Enabled':'Activado'}</button>
-        </div>
-        ${st.elementumEnabled ? `
-          <div class="field"><label>URL (ej. http://192.168.1.10:65220)</label><input id="el-url" class="input" value="${esc(st.elementumUrl||'')}"></div>
-          <div style="display:flex;gap:10px;flex-wrap:wrap">
-            <div class="field" style="flex:1;min-width:140px"><label>${API.state.lang==='en'?'User (opt.)':'Usuario (opc.)'}</label><input id="el-user" class="input" value="${esc(st.elementumUser||'')}"></div>
-            <div class="field" style="flex:1;min-width:140px"><label>${API.state.lang==='en'?'Password (opt.)':'Contraseña (opc.)'}</label><input id="el-pass" type="password" class="input" value="${esc(st.elementumPass||'')}"></div>
-          </div>
-          <div class="hero-actions">
-            <button class="btn primary" id="el-save">${API.state.lang==='en'?'Save':'Guardar'}</button>
-            <button class="btn" id="el-test">${API.state.lang==='en'?'Test connection':'Probar conexión'}</button>
-          </div>
-          <div id="el-status" style="font-size:12px;color:var(--accent-focus)"></div>
-        ` : ''}
+        <div class="setting-group"><h4>${API.state.lang==='en'?'Default search engine':'Buscador por defecto'}</h4><div class="chips wrap">
+          <button class="chip ${(st.defaultSearchSource||'jellyfin')==='jellyfin'?'active':''}" data-def-srch="jellyfin">Jellyfin</button>
+          <button class="chip ${st.defaultSearchSource==='elementum'?'active':''}" data-def-srch="elementum">Elementum</button>
+        </div></div>
       </div>
 
       <div class="card-panel">
         <div class="eyebrow">${esc(t.ssSection)}</div>
         <div class="hero-actions">
+          <button class="btn" id="st-sync">👥 ${API.state.lang==='en'?'Watch together (SyncPlay)':'Ver en grupo (SyncPlay)'}</button>
           <button class="btn" id="st-ss">${esc(t.activateSs)}</button>
           <button class="btn" id="st-sum">${esc(t.yearSummary)}</button>
           <button class="btn" id="st-upd">${API.state.lang==='en'?'Check updates':'Buscar actualizaciones'}</button>
@@ -1039,9 +1210,42 @@
       <div class="card-panel">
         <div class="eyebrow">${esc(t.licenseSection)}</div>
         <div>GNU General Public License v3.0 (GPL-3.0)</div>
-        <div style="font-size:13px;color:var(--text-sec)">Cinefin Web v1.4.1 · Código fuente: <a href="https://github.com/bjlv00/cinefin-web" target="_blank" rel="noopener">github.com/bjlv00/cinefin-web</a></div>
+        <div style="font-size:13px;color:var(--text-sec)">Cinefin Web v1.5.0 · Código fuente: <a href="https://github.com/bjlv00/cinefin-web" target="_blank" rel="noopener">github.com/bjlv00/cinefin-web</a></div>
         <div style="font-size:12px;color:var(--text-muted)">Incluye hls.js (Apache 2.0). Cliente independiente no afiliado con Jellyfin.</div>
       </div>
+
+      ${(() => {
+        const elConfigured = !!(st.elementumEnabled && st.elementumUrl && st.elementumUrl.trim());
+        const showElBody = !elConfigured || elSettingsExpanded;
+        return `<div class="card-panel">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+            <div>
+              <div class="eyebrow">${API.state.lang==='en'?'ELEMENTUM (OPTIONAL)':'ELEMENTUM (OPCIONAL)'}</div>
+              ${elConfigured && !elSettingsExpanded ? `<div style="font-size:12.5px;color:var(--accent-focus);margin-top:4px">✓ ${API.state.lang==='en'?'Configured':'Configurado'}: ${esc(st.elementumUrl)}</div>` : ''}
+            </div>
+            ${elConfigured ? `<button class="btn" id="el-toggle-exp">${elSettingsExpanded ? (API.state.lang==='en'?'Hide':'Ocultar') : (API.state.lang==='en'?'Configure':'Configurar')}</button>` : ''}
+          </div>
+          ${showElBody ? `
+            <div style="font-size:13px;color:var(--text-sec)">${API.state.lang==='en'?'Separate tab from Jellyfin. Menu icon only appears when enabled with your own server URL. No indexers are bundled.':'Sección separada de Jellyfin. El icono del menú solo aparece si está activado y configurado con la URL de tu servidor. No incluye indexadores.'}</div>
+            <div class="chips wrap">
+              <button class="chip ${!st.elementumEnabled?'active':''}" data-el-en="0">${API.state.lang==='en'?'Disabled':'Desactivado'}</button>
+              <button class="chip ${st.elementumEnabled?'active':''}" data-el-en="1">${API.state.lang==='en'?'Enabled':'Activado'}</button>
+            </div>
+            ${st.elementumEnabled ? `
+              <div class="field"><label>URL (ej. http://192.168.1.10:65220)</label><input id="el-url" class="input" value="${esc(st.elementumUrl||'')}"></div>
+              <div style="display:flex;gap:10px;flex-wrap:wrap">
+                <div class="field" style="flex:1;min-width:140px"><label>${API.state.lang==='en'?'User (opt.)':'Usuario (opc.)'}</label><input id="el-user" class="input" value="${esc(st.elementumUser||'')}"></div>
+                <div class="field" style="flex:1;min-width:140px"><label>${API.state.lang==='en'?'Password (opt.)':'Contraseña (opc.)'}</label><input id="el-pass" type="password" class="input" value="${esc(st.elementumPass||'')}"></div>
+              </div>
+              <div class="hero-actions">
+                <button class="btn primary" id="el-save">${API.state.lang==='en'?'Save':'Guardar'}</button>
+                <button class="btn" id="el-test">${API.state.lang==='en'?'Test connection':'Probar conexión'}</button>
+              </div>
+              <div id="el-status" style="font-size:12px;color:var(--accent-focus)"></div>
+            ` : ''}
+          ` : ''}
+        </div>`;
+      })()}
     </div>`;
 
     view.querySelectorAll('[data-lang]').forEach(b => b.onclick = () => { API.updateSettings({ lang: b.dataset.lang }); render(); });
@@ -1049,6 +1253,9 @@
     view.querySelectorAll('[data-dp]').forEach(b => b.onclick = () => { API.updateSettings({ preferDirectPlay: b.dataset.dp === '1' }); renderSettings(view); });
     view.querySelectorAll('[data-br]').forEach(b => b.onclick = () => { API.updateSettings({ maxBitrateMbps: Number(b.dataset.br) }); renderSettings(view); });
     view.querySelectorAll('[data-cc]').forEach(b => b.onclick = () => { API.updateSettings({ creditsCountdownSeconds: Number(b.dataset.cc) }); renderSettings(view); });
+    view.querySelectorAll('[data-def-srch]').forEach(b => b.onclick = () => { API.updateSettings({ defaultSearchSource: b.dataset.defSrch }); renderSettings(view); });
+    document.getElementById('st-sync')?.addEventListener('click', openSyncPlayModal);
+    document.getElementById('el-toggle-exp')?.addEventListener('click', () => { elSettingsExpanded = !elSettingsExpanded; renderSettings(view); });
     view.querySelectorAll('[data-el-en]').forEach(b => b.onclick = () => { API.updateSettings({ elementumEnabled: b.dataset.elEn === '1' }); render(); });
     document.getElementById('el-save')?.addEventListener('click', () => {
       API.updateSettings({
@@ -1092,7 +1299,7 @@
   async function openRandomPicker() {
     const t = T();
     const genres = await API.getGenres(null, 'Movie').catch(() => []);
-    let unwatched = true, maxMin = 0, minRat = 0, dec = '', genre = '', country = '', picked = null, pool = [];
+    let unwatched = true, maxMin = 0, minRat = 0, dec = '', genre = '', country = '', picked = null, pool = [], searching = false;
 
     const draw = () => {
       modalRoot.innerHTML = `<div class="overlay" id="rp-ov"><div class="modal" onclick="event.stopPropagation()">
@@ -1108,7 +1315,8 @@
         <div class="chips"><button class="chip ${!dec?'active':''}" data-dc="">${esc(t.anyDecade)}</button>${['2020','2010','2000','1990','1980','1970','1960','1950'].map(d => `<button class="chip ${dec===d?'active':''}" data-dc="${d}">${d}s</button>`).join('')}</div>
         <div class="chips"><button class="chip ${!genre?'active':''}" data-gn="">${esc(t.anyGenre)}</button>${(genres.length ? genres : ['Drama','Comedia','Thriller','Crimen','Terror','Ciencia ficción','Romance']).map(g => `<button class="chip ${genre===g?'active':''}" data-gn="${esc(g)}">${esc(g)}</button>`).join('')}</div>
         <div class="chips"><button class="chip ${!country?'active':''}" data-ct="">${esc(t.anyCountry)}</button>${['España','Francia','Italia','Japón','EE. UU.','Reino Unido','Alemania','Corea del Sur','URSS'].map(c => `<button class="chip ${country===c?'active':''}" data-ct="${esc(c)}">${esc(c)}</button>`).join('')}</div>
-        <div><button class="btn primary" id="rp-go">🎲 ${esc(picked ? t.pickerAnother : t.pickerPick)}</button></div>
+        <div><button class="btn primary" id="rp-go" ${searching?'disabled':''}>${searching ? `⏳ ${API.state.lang==='en'?'Searching…':'Buscando película…'}` : `🎲 ${esc(picked ? t.pickerAnother : t.pickerPick)}`}</button></div>
+        ${searching ? `<div style="display:flex;align-items:center;gap:12px;padding:12px 0;color:var(--accent-focus);font-weight:600">${reelSvg(28)}<span>${API.state.lang==='en'?'Finding a matching movie…':'Buscando una película con tus filtros…'}</span></div>` : ''}
         ${picked ? `<div class="picker-result">
           ${API.primaryImg(picked, 300) ? `<img src="${esc(API.primaryImg(picked, 300))}">` : ''}
           <div style="flex:1;display:flex;flex-direction:column;gap:8px">
@@ -1133,17 +1341,22 @@
       modalRoot.querySelectorAll('[data-gn]').forEach(b => b.onclick = () => { genre = b.dataset.gn; pool = []; draw(); });
       modalRoot.querySelectorAll('[data-ct]').forEach(b => b.onclick = () => { country = b.dataset.ct; draw(); });
       document.getElementById('rp-go').onclick = async () => {
-        if (!pool.length) {
-          const years = dec ? Array.from({ length: 10 }, (_, i) => Number(dec) + i).join(',') : undefined;
-          pool = (await API.getItems({ IncludeItemTypes: 'Movie', SortBy: 'Random', Filters: unwatched ? 'IsUnplayed' : undefined, Years: years, Genres: genre || undefined, Limit: 350 })).Items || [];
-        }
-        const matches = pool.filter(m =>
-          (!maxMin || (m.RunTimeTicks || 9e12) / 600000000 <= maxMin) &&
-          (!minRat || (m.CommunityRating || 0) >= minRat) &&
-          (!country || (m.ProductionLocations || []).some(l => API.countryEs(l) === country))
-        );
-        if (!matches.length) return toast('Sin resultados con esos filtros');
-        picked = matches[Math.floor(Math.random() * matches.length)];
+        if (searching) return;
+        searching = true; draw();
+        try {
+          if (!pool.length) {
+            const years = dec ? Array.from({ length: 10 }, (_, i) => Number(dec) + i).join(',') : undefined;
+            pool = (await API.getItems({ IncludeItemTypes: 'Movie', SortBy: 'Random', Filters: unwatched ? 'IsUnplayed' : undefined, Years: years, Genres: genre || undefined, Limit: 180 })).Items || [];
+          }
+          const matches = pool.filter(m =>
+            (!maxMin || (m.RunTimeTicks || 9e12) / 600000000 <= maxMin) &&
+            (!minRat || (m.CommunityRating || 0) >= minRat) &&
+            (!country || (m.ProductionLocations || []).some(l => API.countryEs(l) === country))
+          );
+          if (!matches.length) toast('Sin resultados con esos filtros');
+          else picked = matches[Math.floor(Math.random() * matches.length)];
+        } catch (e) { toast('Error: ' + e.message); }
+        searching = false;
         draw();
       };
       if (picked) {
@@ -1192,6 +1405,7 @@
           <button class="btn" id="pl-exit">← ${esc(t.exit)}</button>
           <div style="flex:1;min-width:0"><div style="font-weight:700;font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(item.Name)}</div></div>
           ${item.SeriesId ? `<button class="btn" id="pl-series">📺 ${esc(API.state.lang==='en'?'Series':'Ver serie')}</button>` : ''}
+          ${syncGroup ? `<span class="syncplay-pill">👥 ${esc(syncGroup.name)}</span>` : ''}
           <button class="btn" id="pl-cast" title="Chromecast / Emitir">Cast</button>
           <button class="btn" id="pl-info">${esc(t.info)}</button>
           <button class="btn" id="pl-mode">HLS</button>
@@ -1321,6 +1535,7 @@
       clearTimeout(sleepTimer);
       clearTimeout(volOsdTimer);
       clearTimeout(nextEpAutoTimer);
+      activeSyncHandler = null;
       document.removeEventListener('visibilitychange', onVisChange);
       window.removeEventListener('pagehide', onPageHide);
       if (plan) {
@@ -1341,6 +1556,22 @@
     const onPageHide = () => cleanup();
     document.addEventListener('visibilitychange', onVisChange);
     window.addEventListener('pagehide', onPageHide);
+    // SyncPlay real-time command handler (Ver en grupo)
+    activeSyncHandler = (data) => {
+      if (!data || !vid) return;
+      syncApplyingRemote = true;
+      const cmd = data.Command;
+      if (cmd === 'Pause') vid.pause();
+      else if (cmd === 'Unpause' || cmd === 'Play') vid.play().catch(() => {});
+      else if (cmd === 'Seek' && typeof data.PositionTicks === 'number') {
+        const target = data.PositionTicks / 10000000;
+        if (Math.abs((vid.currentTime || 0) - target) > 1.8) vid.currentTime = target;
+      } else if (cmd === 'Stop') cleanup();
+      setTimeout(() => { syncApplyingRemote = false; }, 350);
+    };
+    vid.addEventListener('play', () => { if (syncGroup && !syncApplyingRemote) API.syncPlayUnpause(); });
+    vid.addEventListener('pause', () => { if (syncGroup && !syncApplyingRemote) API.syncPlayPause(); });
+    vid.addEventListener('seeked', () => { if (syncGroup && !syncApplyingRemote) API.syncPlaySeek((vid.currentTime || 0) * 10000000); });
 
     const onWheel = (e) => {
       if (openPanel) return;
