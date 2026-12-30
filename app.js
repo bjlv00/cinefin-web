@@ -547,11 +547,12 @@
     ]);
     const items = res.Items || [];
     view.innerHTML = `<div class="page-pad">
-      <button class="btn" id="btn-back">← ${esc(t.back)}</button>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button class="btn" id="btn-back">← ${esc(t.back)}</button><button class="btn" id="btn-home">⌂ ${API.state.lang==='en'?'Home':'Inicio'}</button></div>
       <div style="margin-top:18px"><div class="eyebrow">${esc(t.collections.toUpperCase())} · ${items.length}</div><h1 style="margin:4px 0 8px">${esc(col.Name)}</h1>
       ${col.Overview ? `<p style="color:var(--text-sec);max-width:760px">${esc(col.Overview)}</p>` : ''}</div>
     </div><div class="grid">${items.map(posterCard).join('')}</div>`;
     document.getElementById('btn-back').onclick = () => goBack();
+    document.getElementById('btn-home').onclick = () => go('home');
     bindNav(view);
   }
 
@@ -757,7 +758,7 @@
   async function renderSearch(view) {
     const t = T();
     const hasEl = !!(API.state.elementumEnabled && API.state.elementumUrl);
-    let source = (hasEl && API.state.defaultSearchSource === 'elementum') ? 'elementum' : 'jellyfin';
+    let source = hasEl && (API.state.defaultSearchSource === 'elementum' || API.state.defaultSearchSource === 'both') ? API.state.defaultSearchSource : 'jellyfin';
     const directors = await API.getPersons(undefined, 'Director', 24).catch(() => []);
     view.innerHTML = `<div class="page-pad">
       <div class="eyebrow">PELÍCULAS · COLECCIONES · DIRECTORES</div>
@@ -767,6 +768,7 @@
         ${hasEl ? `<div class="chips" style="padding:0">
           <button class="chip ${source==='jellyfin'?'active':''}" id="srch-src-jf">Jellyfin</button>
           <button class="chip ${source==='elementum'?'active':''}" id="srch-src-el">Elementum</button>
+          <button class="chip ${source==='both'?'active':''}" id="srch-src-both">${API.state.lang==='en'?'Both':'Ambos'}</button>
         </div>` : ''}
       </div>
     </div><div id="srch-res"></div>`;
@@ -791,48 +793,44 @@
       if (q.length < 2) return drawDirs();
       resEl.innerHTML = loaderHtml(source === 'elementum' ? 'Buscando en Elementum…' : 'Buscando…');
       timer = setTimeout(async () => {
-        if (source === 'elementum') {
+        const cardEl = (it) => `<div class="poster-card" data-nav="elementum">
+          <div class="poster-frame">${it.posterUrl ? `<img loading="lazy" src="${esc(it.posterUrl)}">` : `<div class="poster-placeholder">${esc(it.title)}</div>`}</div>
+          <div class="card-title">${esc(it.title)}</div>
+          <div class="card-meta"><span>${it.year || ''}${it.rating ? ` · ★ ${it.rating.toFixed(1)}` : ''}</span></div>
+        </div>`;
+        const blocks = [];
+        if (source === 'elementum' || source === 'both') {
           const [movies, shows] = await Promise.all([
             API.elSearch(q, 'movie', API.state.lang).catch(() => []),
             API.elSearch(q, 'show', API.state.lang).catch(() => [])
           ]);
-          const cardEl = (it) => `<div class="poster-card" data-nav="elementum">
-            <div class="poster-frame">${it.posterUrl ? `<img loading="lazy" src="${esc(it.posterUrl)}">` : `<div class="poster-placeholder">${esc(it.title)}</div>`}</div>
-            <div class="card-title">${esc(it.title)}</div>
-            <div class="card-meta"><span>${it.year || ''}${it.rating ? ` · ★ ${it.rating.toFixed(1)}` : ''}</span></div>
-          </div>`;
-          resEl.innerHTML = [
-            movies.length ? sectionHtml('Elementum · Películas', `${movies.length}`, movies.map(cardEl).join('')) : '',
-            shows.length ? sectionHtml('Elementum · Series', `${shows.length}`, shows.map(cardEl).join('')) : ''
-          ].join('') || `<div class="loader-wrap">Sin resultados en Elementum para «${esc(q)}»</div>`;
-          bindNav(resEl);
-          return;
+          if (movies.length) blocks.push(sectionHtml('Elementum · Películas', `${movies.length}`, movies.map(cardEl).join('')));
+          if (shows.length) blocks.push(sectionHtml('Elementum · Series', `${shows.length}`, shows.map(cardEl).join('')));
         }
-        const { movies, series, cols, people } = await API.searchAll(q);
-        resEl.innerHTML = [
-          people.length ? sectionHtml(API.state.lang==='en'?'Directors & cast (open filmography)':'Directores e intérpretes (ver filmografía)', `${people.length} ${API.state.lang==='en'?'PROFILES':'PERFILES'}`, people.map(p => `<div class="person-card" data-open-person="${esc(p.Id)}" data-person-name="${esc(p.Name)}"><div class="person-avatar">${API.personImg(p.Id, p.ImageTags?.Primary) ? `<img src="${esc(API.personImg(p.Id, p.ImageTags?.Primary))}">` : '●'}</div><div class="person-name">${esc(p.Name)}</div><div class="person-role">${API.state.lang==='en'?'View profile ›':'Ver ficha ›'}</div></div>`).join('')) : '',
-          movies.length ? sectionHtml(API.state.lang==='en'?'Movies':'Películas', `${movies.length} ${API.state.lang==='en'?'RESULTS':'RESULTADOS'}`, movies.map(posterCard).join('')) : '',
-          series.length ? sectionHtml('Series', `${series.length} ${API.state.lang==='en'?'RESULTS':'RESULTADOS'}`, series.map(posterCard).join('')) : '',
-          cols.length ? sectionHtml(t.collections, `${cols.length}`, cols.map(posterCard).join('')) : ''
-        ].join('') || `<div class="loader-wrap">Sin resultados para «${esc(q)}»</div>`;
+        if (source !== 'elementum') {
+          const { movies, series, cols, people } = await API.searchAll(q);
+          if (people.length) blocks.push(sectionHtml(API.state.lang==='en'?'Directors & cast (open filmography)':'Directores e intérpretes (ver filmografía)', `${people.length} ${API.state.lang==='en'?'PROFILES':'PERFILES'}`, people.map(p => `<div class="person-card" data-open-person="${esc(p.Id)}" data-person-name="${esc(p.Name)}"><div class="person-avatar">${API.personImg(p.Id, p.ImageTags?.Primary) ? `<img src="${esc(API.personImg(p.Id, p.ImageTags?.Primary))}">` : '●'}</div><div class="person-name">${esc(p.Name)}</div><div class="person-role">${API.state.lang==='en'?'View profile ›':'Ver ficha ›'}</div></div>`).join('')));
+          if (movies.length) blocks.push(sectionHtml(API.state.lang==='en'?'Movies':'Películas', `${movies.length} ${API.state.lang==='en'?'RESULTS':'RESULTADOS'}`, movies.map(posterCard).join('')));
+          if (series.length) blocks.push(sectionHtml('Series', `${series.length} ${API.state.lang==='en'?'RESULTS':'RESULTADOS'}`, series.map(posterCard).join('')));
+          if (cols.length) blocks.push(sectionHtml(t.collections, `${cols.length}`, cols.map(posterCard).join('')));
+        }
+        resEl.innerHTML = blocks.join('') || `<div class="loader-wrap">Sin resultados para «${esc(q)}»</div>`;
         bindNav(resEl);
       }, 300);
     };
     drawDirs();
     const inp = document.getElementById('srch-inp');
     inp.oninput = (e) => runSearch(e.target.value.trim());
-    document.getElementById('srch-src-jf')?.addEventListener('click', () => {
-      source = 'jellyfin';
-      document.getElementById('srch-src-jf').classList.add('active');
-      document.getElementById('srch-src-el')?.classList.remove('active');
+    const setSrc = (next) => {
+      source = next;
+      document.getElementById('srch-src-jf')?.classList.toggle('active', next === 'jellyfin');
+      document.getElementById('srch-src-el')?.classList.toggle('active', next === 'elementum');
+      document.getElementById('srch-src-both')?.classList.toggle('active', next === 'both');
       runSearch(inp.value.trim());
-    });
-    document.getElementById('srch-src-el')?.addEventListener('click', () => {
-      source = 'elementum';
-      document.getElementById('srch-src-el').classList.add('active');
-      document.getElementById('srch-src-jf')?.classList.remove('active');
-      runSearch(inp.value.trim());
-    });
+    };
+    document.getElementById('srch-src-jf')?.addEventListener('click', () => setSrc('jellyfin'));
+    document.getElementById('srch-src-el')?.addEventListener('click', () => setSrc('elementum'));
+    document.getElementById('srch-src-both')?.addEventListener('click', () => setSrc('both'));
   }
 
   async function renderDetail(view, id) {
@@ -926,6 +924,7 @@
       <div class="detail-inner">
         <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
           <button class="btn" id="dt-back">← ${esc(t.back)}</button>
+          <button class="btn" id="dt-home">⌂ ${API.state.lang==='en'?'Home':'Inicio'}</button>
           ${isEpisode && item.SeriesId ? `<button class="btn primary" id="dt-go-series">📺 ${esc(API.state.lang==='en' ? `Full series: ${item.SeriesName || ''}` : `Ver serie completa: ${item.SeriesName || ''}`)}</button>` : ''}
         </div>
         <div class="detail-layout">
@@ -1017,6 +1016,7 @@
     document.getElementById('dt-next-ep-play')?.addEventListener('click', () => nextUnwatchedEp && openPlayer(nextUnwatchedEp, null, false));
     document.getElementById('dt-next-ep-thumb')?.addEventListener('click', () => nextUnwatchedEp && openPlayer(nextUnwatchedEp, null, false));
     document.getElementById('dt-back').onclick = goBack;
+    document.getElementById('dt-home')?.addEventListener('click', () => go('home'));
     document.getElementById('dt-sync')?.addEventListener('click', openSyncPlayModal);
     // Smart initial focus: Movie -> Play Spanish; non-Spanish Series -> Play with Subtitles
     const isSpanishCountry = (item.ProductionLocations || []).some(l => /spain|españa|mexico|méxico|argentina/i.test(l));
@@ -1124,7 +1124,7 @@
         API.state.lang === 'en' ? 'SIMILAR CINEMA' : 'AFINIDAD DE GÉNERO, PAÍS Y ÉPOCA',
         relatedDirs.map(d => `<div class="person-card" data-open-person="${esc(d.Id)}" data-person-name="${esc(d.Name)}"><div class="person-avatar">${API.personImg(d.Id, d.Tag) ? `<img loading="lazy" src="${esc(API.personImg(d.Id, d.Tag))}">` : '●'}</div><div class="person-name">${esc(d.Name)}</div><div class="person-role">${esc([...d.Reasons].slice(0, 2).join(' · ') || 'Director')}</div></div>`).join('')
       ) : '';
-      view.innerHTML = `<div class="page-pad"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><button class="btn" id="p-back">← ${esc(t.back)}</button><button class="btn ${pMode==='timeline'?'primary':''}" id="p-tl">${pMode==='timeline' ? '⊞ ' + esc(t.gridView) : '◷ ' + esc(t.timelineView)}</button></div>
+      view.innerHTML = `<div class="page-pad"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button class="btn" id="p-back">← ${esc(t.back)}</button><button class="btn" id="p-home">⌂ ${API.state.lang==='en'?'Home':'Inicio'}</button></div><button class="btn ${pMode==='timeline'?'primary':''}" id="p-tl">${pMode==='timeline' ? '⊞ ' + esc(t.gridView) : '◷ ' + esc(t.timelineView)}</button></div>
         <div class="person-bio-header">
           <div class="person-bio-photo">${photo ? `<img src="${esc(photo)}" alt="${esc(name || '')}">` : '●'}</div>
           <div style="flex:1;min-width:0">
@@ -1143,6 +1143,7 @@
       </div>${relHtml}${pMode==='timeline' ? timelineHtml(list) : `<div class="grid">${list.map(posterCard).join('')}</div>`}`;
       bindNav(view);
       document.getElementById('p-back').onclick = goBack;
+      document.getElementById('p-home')?.addEventListener('click', () => go('home'));
       document.getElementById('p-tl').onclick = () => { pMode = pMode === 'timeline' ? 'grid' : 'timeline'; paint(); };
       view.querySelectorAll('[data-rf]').forEach(b => b.onclick = () => { rf = b.dataset.rf; paint(); });
     };
@@ -1179,7 +1180,7 @@
       const mx = rows[0]?.[1] || 1;
       return rows.map(([k, v]) => `<div class="bar-row"><div style="display:flex;justify-content:space-between;font-size:13px"><span>${esc(k)}</span><span style="color:var(--accent)">${v}</span></div><div class="bar-track"><div class="bar-fill" style="width:${(v/mx)*100}%"></div></div></div>`).join('');
     };
-    view.innerHTML = `<div class="page-pad"><button class="btn" id="sum-back">← ${esc(t.back)}</button>
+    view.innerHTML = `<div class="page-pad"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button class="btn" id="sum-back">← ${esc(t.back)}</button><button class="btn" id="sum-home">⌂ ${API.state.lang==='en'?'Home':'Inicio'}</button></div>
       <div style="margin:18px 0"><div class="eyebrow">${esc(t.yearSummary.toUpperCase())}</div><h1 style="margin:4px 0 0">${year}</h1></div>
       <div class="stats-grid">
         <div class="stat-card"><div class="eyebrow">PELÍCULAS</div><div class="stat-val">${movies.length}</div></div>
@@ -1193,6 +1194,7 @@
       </div>
     </div>`;
     document.getElementById('sum-back').onclick = () => goBack();
+    document.getElementById('sum-home')?.addEventListener('click', () => go('home'));
   }
 
   function renderSettings(view) {
@@ -1234,6 +1236,7 @@
         <div class="setting-group"><h4>${API.state.lang==='en'?'Default search engine':'Buscador por defecto'}</h4><div class="chips wrap">
           <button class="chip ${(st.defaultSearchSource||'jellyfin')==='jellyfin'?'active':''}" data-def-srch="jellyfin">Jellyfin</button>
           <button class="chip ${st.defaultSearchSource==='elementum'?'active':''}" data-def-srch="elementum">Elementum</button>
+          <button class="chip ${st.defaultSearchSource==='both'?'active':''}" data-def-srch="both">${API.state.lang==='en'?'Both':'Ambos'}</button>
         </div></div>
       </div>
 
@@ -1592,6 +1595,10 @@
       window.removeEventListener('keydown', onKey);
       document.getElementById('pl-root')?.removeEventListener('wheel', onWheel);
       modalRoot.innerHTML = '';
+      // Ensure closing playback always lands on the title's detail page
+      if (!document.hidden && item?.Id && !(route.name === 'detail' && route.params?.id === item.Id)) {
+        go('detail', { id: item.Id });
+      }
     };
     const onVisChange = () => { if (document.hidden && !vid.paused) cleanup(); };
     const onPageHide = () => cleanup();
