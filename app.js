@@ -18,7 +18,10 @@
   let navStack = [{ name: 'home' }];
   let heroTimer = null;
   let globalElQueueTimer = null;
+  let globalSsTimer = null;
   let pendingElItem = null;
+  let lastSearchState = { query: '', source: null, key: '', html: '', elPool: [] };
+  let lastCatalogState = null;
   let heroPaused = false;
   let activeHls = null;
   let activeProgressTimer = null;
@@ -57,6 +60,7 @@
   function go(name, params = {}, isBack = false) {
     clearInterval(heroTimer); heroTimer = null;
     clearInterval(globalElQueueTimer); globalElQueueTimer = null;
+    clearInterval(globalSsTimer); globalSsTimer = null;
     const next = Object.assign({ name }, params);
     if (!isBack) {
       const top = navStack[navStack.length - 1];
@@ -82,16 +86,35 @@
     }
   }
 
+  function goHome() {
+    navStack = [{ name: 'home' }];
+    go('home', {}, true);
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (document.getElementById('pl-root') || document.getElementById('elp-root')) return;
+    if (modalRoot.innerHTML.trim() !== '') {
+      clearInterval(globalSsTimer); globalSsTimer = null;
+      modalRoot.innerHTML = '';
+    }
+  });
+
   window.addEventListener('popstate', () => {
     const raw = (location.hash || '#home').replace(/^#/, '');
     const slash = raw.indexOf('/');
     const name = slash >= 0 ? raw.slice(0, slash) : raw;
     const id = slash >= 0 ? decodeURIComponent(raw.slice(slash + 1)) : undefined;
     if (!name) { go('home', {}, true); return; }
+    let personName;
+    const match = [...navStack].reverse().find(e => e.name === name && e.id === id);
+    if (match?.personName) personName = match.personName;
     if (navStack.length > 1 && navStack[navStack.length - 2].name === name && navStack[navStack.length - 2].id === id) {
       navStack.pop();
     }
-    go(name, id ? { id } : {}, true);
+    const params = id ? { id } : {};
+    if (personName) params.personName = personName;
+    go(name, params, true);
   });
 
   function ensureSyncSocket() {
@@ -216,7 +239,7 @@
     });
   }
 
-  function posterCard(item) {
+  function posterCard(item, removableWatchlist = false) {
     const img = API.primaryImg(item, 380);
     const played = item.UserData?.Played;
     const fav = item.UserData?.IsFavorite;
@@ -227,6 +250,7 @@
       <div class="poster-frame">
         ${img ? `<img loading="lazy" src="${esc(img)}" alt="${esc(item.Name)}">` : `<div class="poster-placeholder">${esc(item.Name)}</div>`}
         ${(played || fav) ? `<div class="card-badges">${fav ? '<div class="badge-dot">♥</div>' : ''}${played ? '<div class="badge-dot played">✓</div>' : ''}</div>` : ''}
+        ${removableWatchlist ? `<button type="button" class="land-remove-btn" data-remove-watchlist="${esc(item.Id)}" title="${API.state.lang==='en'?'Remove from Watch later':'Quitar de Ver más tarde'}">×</button>` : ''}
         ${pct > 2 && !played ? `<div class="progress-bar"><div class="progress-fill" style="width:${Math.min(100, pct)}%"></div></div>` : ''}
       </div>
       <div class="card-title">${esc(item.Name)}</div>
@@ -464,7 +488,7 @@
       const paint = () => {
         clearInterval(heroTimer); heroTimer = null;
         view.innerHTML = `<div id="hero-slot">${heroHtml()}</div>
-          ${d.watchlistItems.length ? sectionHtml(t.watchlist, `${d.watchlistItems.length} ${API.state.lang==='en'?'TITLES':'TÍTULOS'}`, d.watchlistItems.map(posterCard).join('')) : ''}
+          ${d.watchlistItems.length ? sectionHtml(t.watchlist, `${d.watchlistItems.length} ${API.state.lang==='en'?'TITLES':'TÍTULOS'}`, d.watchlistItems.map(i => posterCard(i, true)).join('')) : ''}
           ${d.hiddenGems.length ? sectionHtml(t.hiddenGems, t.hiddenGemsEye, d.hiddenGems.map(posterCard).join('')) : ''}
           ${d.anniversaries.length ? sectionHtml(t.onThisDay, t.onThisDayEye, d.anniversaries.map(posterCard).join('')) : ''}
           ${d.seasonalItems.length ? sectionHtml(d.seasonalTitle, API.state.lang==='en'?'SEASONAL':'TEMPORADA', d.seasonalItems.map(posterCard).join('')) : ''}
@@ -478,6 +502,17 @@
           ${d.latestSeries.length ? sectionHtml(t.latestSeries, 'SERIES', d.latestSeries.map(posterCard).join('')) : ''}`;
 
         bindNav(view);
+        view.querySelectorAll('[data-remove-watchlist]').forEach(btn => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const wid = btn.dataset.removeWatchlist;
+            API.toggleWatchlist(wid);
+            d.watchlistItems = d.watchlistItems.filter(x => x.Id !== wid);
+            API.saveHomeCache(d);
+            paint();
+            toast(API.state.lang === 'en' ? 'Removed from Watch later' : 'Quitado de Ver más tarde');
+          });
+        });
         view.querySelectorAll('[data-remove-resume]').forEach(btn => {
           btn.addEventListener('click', async (e) => {
             e.stopPropagation();
@@ -567,7 +602,7 @@
       ${col.Overview ? `<p style="color:var(--text-sec);max-width:760px">${esc(col.Overview)}</p>` : ''}</div>
     </div><div class="grid">${items.map(posterCard).join('')}</div>`;
     document.getElementById('btn-back').onclick = () => goBack();
-    document.getElementById('btn-home').onclick = () => go('home');
+    document.getElementById('btn-home').onclick = goHome;
     bindNav(view);
   }
 
@@ -591,7 +626,18 @@
       API.getLibraries().catch(() => []),
       API.getGenres(null, 'Movie,Series').catch(() => [])
     ]);
-    let libId = null, genre = '', decade = '', dur = '', country = '', origLang = '', awardsOnly = false, fav = false, sort = 'DateCreated,SortName', order = 'Descending', showF = false, viewMode = 'grid';
+    let libId = lastCatalogState?.libId ?? null,
+        genre = lastCatalogState?.genre ?? '',
+        decade = lastCatalogState?.decade ?? '',
+        dur = lastCatalogState?.dur ?? '',
+        country = lastCatalogState?.country ?? '',
+        origLang = lastCatalogState?.origLang ?? '',
+        awardsOnly = lastCatalogState?.awardsOnly ?? false,
+        fav = lastCatalogState?.fav ?? false,
+        sort = lastCatalogState?.sort ?? 'DateCreated,SortName',
+        order = lastCatalogState?.order ?? 'Descending',
+        showF = lastCatalogState?.showF ?? false,
+        viewMode = lastCatalogState?.viewMode ?? 'grid';
     const decades = [['', t.anyDecade], ['2020', '2020s'], ['2010', '2010s'], ['2000', '2000s'], ['1990', '90s'], ['1980', '80s'], ['1970', '70s'], ['1960', '60s'], ['1950', '50s'], ['1940', '40s'], ['1930', '30s']];
     const countries = ['', 'España', 'Francia', 'Italia', 'EE. UU.', 'Reino Unido', 'Japón', 'Alemania', 'Corea del Sur', 'URSS', 'Rusia', 'Suecia', 'Dinamarca', 'Irán', 'Polonia', 'Bélgica', 'México', 'Argentina', 'Hong Kong', 'China', 'Taiwán'];
     const langs = [['', t.anyLang], ['spa', 'Español'], ['eng', 'Inglés'], ['fra', 'Francés'], ['ita', 'Italiano'], ['jpn', 'Japonés'], ['deu', 'Alemán'], ['kor', 'Coreano'], ['rus', 'Ruso'], ['por', 'Portugués'], ['swe', 'Sueco']];
@@ -691,13 +737,22 @@
       }
     };
 
-    const load = async () => {
+    const load = async (reuseCache = false) => {
       disconnectCatObs();
       const gen = ++catGen;
-      items = []; rawOffset = 0; totalCount = 0; hasMore = false; loadingMore = false;
-      const initial = await fetchBatch(0);
-      if (gen !== catGen || route.name !== 'catalog') return;
-      items = initial;
+      if (reuseCache && lastCatalogState?.items?.length) {
+        items = lastCatalogState.items;
+        rawOffset = lastCatalogState.rawOffset;
+        totalCount = lastCatalogState.totalCount;
+        hasMore = lastCatalogState.hasMore;
+        loadingMore = false;
+      } else {
+        items = []; rawOffset = 0; totalCount = 0; hasMore = false; loadingMore = false;
+        const initial = await fetchBatch(0);
+        if (gen !== catGen || route.name !== 'catalog') return;
+        items = initial;
+        lastCatalogState = { libId, genre, decade, dur, country, origLang, awardsOnly, fav, sort, order, showF, viewMode, items, rawOffset, totalCount, hasMore };
+      }
 
       view.innerHTML = `<div class="page-pad" style="padding-bottom:10px">
         <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:14px;flex-wrap:wrap">
@@ -767,19 +822,19 @@
         }
       }
     };
-    load();
+    load(true);
   }
 
   async function renderSearch(view) {
     const t = T();
     const hasEl = !!(API.state.elementumEnabled && API.state.elementumUrl);
-    let source = hasEl && (API.state.defaultSearchSource === 'elementum' || API.state.defaultSearchSource === 'both') ? API.state.defaultSearchSource : 'jellyfin';
+    let source = hasEl && lastSearchState.source ? lastSearchState.source : (hasEl && (API.state.defaultSearchSource === 'elementum' || API.state.defaultSearchSource === 'both') ? API.state.defaultSearchSource : 'jellyfin');
     const directors = await API.getPersons(undefined, 'Director', 24).catch(() => []);
     view.innerHTML = `<div class="page-pad">
       <div class="eyebrow">PELÍCULAS · COLECCIONES · DIRECTORES</div>
       <h1 style="margin:4px 0 14px">${esc(t.navSearch)}</h1>
       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-        <input id="srch-inp" class="input" style="max-width:520px;flex:1" placeholder="${esc(t.searchPlaceholder)}" autofocus>
+        <input id="srch-inp" class="input" style="max-width:520px;flex:1" placeholder="${esc(t.searchPlaceholder)}" value="${esc(lastSearchState.query)}" autofocus>
         ${hasEl ? `<div class="chips" style="padding:0">
           <button class="chip ${source==='jellyfin'?'active':''}" id="srch-src-jf">Jellyfin</button>
           <button class="chip ${source==='elementum'?'active':''}" id="srch-src-el">Elementum</button>
@@ -832,7 +887,9 @@
           if (series.length) blocks.push(sectionHtml('Series', `${series.length} ${API.state.lang==='en'?'RESULTS':'RESULTADOS'}`, series.map(posterCard).join('')));
           if (cols.length) blocks.push(sectionHtml(t.collections, `${cols.length}`, cols.map(posterCard).join('')));
         }
-        resEl.innerHTML = blocks.join('') || `<div class="loader-wrap">Sin resultados para «${esc(q)}»</div>`;
+        const html = blocks.join('') || `<div class="loader-wrap">Sin resultados para «${esc(q)}»</div>`;
+        lastSearchState = { query: q, source, key: `${source}|${q}`, html, elPool };
+        resEl.innerHTML = html;
         resEl.querySelectorAll('[data-open-el-idx]').forEach(el => {
           el.onclick = () => {
             pendingElItem = elPool[Number(el.dataset.openElIdx)] || null;
@@ -842,9 +899,25 @@
         bindNav(resEl);
       }, 300);
     };
-    drawDirs();
     const inp = document.getElementById('srch-inp');
-    inp.oninput = (e) => runSearch(e.target.value.trim());
+    if (lastSearchState.query.trim().length >= 2 && lastSearchState.key === `${source}|${lastSearchState.query.trim()}` && lastSearchState.html) {
+      resEl.innerHTML = lastSearchState.html;
+      resEl.querySelectorAll('[data-open-el-idx]').forEach(el => {
+        el.onclick = () => {
+          pendingElItem = lastSearchState.elPool[Number(el.dataset.openElIdx)] || null;
+          go('elementum');
+        };
+      });
+      bindNav(resEl);
+    } else {
+      drawDirs();
+    }
+    inp.oninput = (e) => {
+      const val = e.target.value.trim();
+      lastSearchState.query = e.target.value;
+      if (val.length < 2) lastSearchState.key = '';
+      runSearch(val);
+    };
     const setSrc = (next) => {
       source = next;
       document.getElementById('srch-src-jf')?.classList.toggle('active', next === 'jellyfin');
@@ -1040,7 +1113,7 @@
     document.getElementById('dt-next-ep-play')?.addEventListener('click', () => nextUnwatchedEp && openPlayer(nextUnwatchedEp, null, false));
     document.getElementById('dt-next-ep-thumb')?.addEventListener('click', () => nextUnwatchedEp && openPlayer(nextUnwatchedEp, null, false));
     document.getElementById('dt-back').onclick = goBack;
-    document.getElementById('dt-home')?.addEventListener('click', () => go('home'));
+    document.getElementById('dt-home')?.addEventListener('click', goHome);
     document.getElementById('dt-sync')?.addEventListener('click', openSyncPlayModal);
     // Smart initial focus: Movie -> Play Spanish; non-Spanish Series -> Play with Subtitles
     const isSpanishCountry = (item.ProductionLocations || []).some(l => /spain|españa|mexico|méxico|argentina/i.test(l));
@@ -1167,7 +1240,7 @@
       </div>${relHtml}${pMode==='timeline' ? timelineHtml(list) : `<div class="grid">${list.map(posterCard).join('')}</div>`}`;
       bindNav(view);
       document.getElementById('p-back').onclick = goBack;
-      document.getElementById('p-home')?.addEventListener('click', () => go('home'));
+      document.getElementById('p-home')?.addEventListener('click', goHome);
       document.getElementById('p-tl').onclick = () => { pMode = pMode === 'timeline' ? 'grid' : 'timeline'; paint(); };
       view.querySelectorAll('[data-rf]').forEach(b => b.onclick = () => { rf = b.dataset.rf; paint(); });
     };
@@ -1218,7 +1291,7 @@
       </div>
     </div>`;
     document.getElementById('sum-back').onclick = () => goBack();
-    document.getElementById('sum-home')?.addEventListener('click', () => go('home'));
+    document.getElementById('sum-home')?.addEventListener('click', goHome);
   }
 
   function renderSettings(view) {
@@ -1317,7 +1390,7 @@
     </div>`;
 
     view.querySelectorAll('[data-lang]').forEach(b => b.onclick = () => { API.updateSettings({ lang: b.dataset.lang }); render(); });
-    view.querySelectorAll('[data-sw]').forEach(b => b.onclick = () => { API.switchProfile(st.profiles[Number(b.dataset.sw)]); go('home'); });
+    view.querySelectorAll('[data-sw]').forEach(b => b.onclick = () => { lastCatalogState = null; lastSearchState = { query: '', source: null, key: '', html: '', elPool: [] }; API.switchProfile(st.profiles[Number(b.dataset.sw)]); goHome(); });
     view.querySelectorAll('[data-dp]').forEach(b => b.onclick = () => { API.updateSettings({ preferDirectPlay: b.dataset.dp === '1' }); renderSettings(view); });
     view.querySelectorAll('[data-br]').forEach(b => b.onclick = () => { API.updateSettings({ maxBitrateMbps: Number(b.dataset.br) }); renderSettings(view); });
     view.querySelectorAll('[data-cc]').forEach(b => b.onclick = () => { API.updateSettings({ creditsCountdownSeconds: Number(b.dataset.cc) }); renderSettings(view); });
@@ -1357,8 +1430,8 @@
         msg.innerHTML = `${API.state.lang==='en'?'Latest release':'Última versión'}: <strong>${esc(tag)}</strong> · <a href="${esc(r.html_url || 'https://github.com/bjlv00/cinefin-web/releases')}" target="_blank" rel="noopener">GitHub Releases</a>`;
       } catch { msg.textContent = 'Error consultando GitHub'; }
     });
-    document.getElementById('st-add').onclick = () => { API.logout(false); render(); };
-    document.getElementById('st-out').onclick = () => { API.logout(true); render(); };
+    document.getElementById('st-add').onclick = () => { lastCatalogState = null; lastSearchState = { query: '', source: null, key: '', html: '', elPool: [] }; API.logout(false); render(); };
+    document.getElementById('st-out').onclick = () => { lastCatalogState = null; lastSearchState = { query: '', source: null, key: '', html: '', elPool: [] }; API.logout(true); render(); };
     document.getElementById('st-ss').onclick = openScreensaver;
     document.getElementById('st-sum').onclick = () => go('summary');
   }
@@ -1619,8 +1692,10 @@
       window.removeEventListener('keydown', onKey);
       document.getElementById('pl-root')?.removeEventListener('wheel', onWheel);
       modalRoot.innerHTML = '';
-      // Ensure closing playback always lands on the title's detail page
-      if (!document.hidden && item?.Id && !(route.name === 'detail' && route.params?.id === item.Id)) {
+      // Ensure closing playback returns to the title's detail page (or keeps parent Series if launched from it)
+      const onThisItem = route.name === 'detail' && route.id === item?.Id;
+      const onParentSeries = item?.Type === 'Episode' && item?.SeriesId && route.name === 'detail' && route.id === item.SeriesId;
+      if (!document.hidden && item?.Id && !onThisItem && !onParentSeries) {
         go('detail', { id: item.Id });
       }
     };
@@ -1858,9 +1933,10 @@
           <div style="color:var(--text-sec);font-size:15px">${esc([m.People?.find(p=>p.Type==='Director')?.Name, m.ProductionYear, API.countryEs(m.ProductionLocations?.[0])].filter(Boolean).join(' · '))} ${m.CommunityRating ? `<span class="rating-star">★ ${m.CommunityRating.toFixed(1)}</span>` : ''}</div>
         </div>
       </div>`;
-      document.getElementById('ss-ov').onclick = () => { clearInterval(timer); modalRoot.innerHTML = ''; };
+      document.getElementById('ss-ov').onclick = () => { clearInterval(globalSsTimer); globalSsTimer = null; modalRoot.innerHTML = ''; };
     };
-    const timer = setInterval(() => { idx = (idx + 1) % items.length; draw(); }, 12000);
+    clearInterval(globalSsTimer);
+    globalSsTimer = setInterval(() => { idx = (idx + 1) % items.length; draw(); }, 12000);
     draw();
   }
 
