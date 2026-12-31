@@ -17,6 +17,8 @@
   let route = { name: 'home' };
   let navStack = [{ name: 'home' }];
   let heroTimer = null;
+  let globalElQueueTimer = null;
+  let pendingElItem = null;
   let heroPaused = false;
   let activeHls = null;
   let activeProgressTimer = null;
@@ -54,6 +56,7 @@
 
   function go(name, params = {}, isBack = false) {
     clearInterval(heroTimer); heroTimer = null;
+    clearInterval(globalElQueueTimer); globalElQueueTimer = null;
     const next = Object.assign({ name }, params);
     if (!isBack) {
       const top = navStack[navStack.length - 1];
@@ -78,6 +81,18 @@
       go('home', {}, true);
     }
   }
+
+  window.addEventListener('popstate', () => {
+    const raw = (location.hash || '#home').replace(/^#/, '');
+    const slash = raw.indexOf('/');
+    const name = slash >= 0 ? raw.slice(0, slash) : raw;
+    const id = slash >= 0 ? decodeURIComponent(raw.slice(slash + 1)) : undefined;
+    if (!name) { go('home', {}, true); return; }
+    if (navStack.length > 1 && navStack[navStack.length - 2].name === name && navStack[navStack.length - 2].id === id) {
+      navStack.pop();
+    }
+    go(name, id ? { id } : {}, true);
+  });
 
   function ensureSyncSocket() {
     if (syncSocket && syncSocket.readyState <= 1) return;
@@ -793,19 +808,22 @@
       if (q.length < 2) return drawDirs();
       resEl.innerHTML = loaderHtml(source === 'elementum' ? 'Buscando en Elementum…' : 'Buscando…');
       timer = setTimeout(async () => {
-        const cardEl = (it) => `<div class="poster-card" data-nav="elementum">
+        const cardEl = (it, idx) => `<div class="poster-card" data-open-el-idx="${idx}">
           <div class="poster-frame">${it.posterUrl ? `<img loading="lazy" src="${esc(it.posterUrl)}">` : `<div class="poster-placeholder">${esc(it.title)}</div>`}</div>
           <div class="card-title">${esc(it.title)}</div>
           <div class="card-meta"><span>${it.year || ''}${it.rating ? ` · ★ ${it.rating.toFixed(1)}` : ''}</span></div>
         </div>`;
         const blocks = [];
+        let elPool = [];
         if (source === 'elementum' || source === 'both') {
           const [movies, shows] = await Promise.all([
             API.elSearch(q, 'movie', API.state.lang).catch(() => []),
             API.elSearch(q, 'show', API.state.lang).catch(() => [])
           ]);
-          if (movies.length) blocks.push(sectionHtml('Elementum · Películas', `${movies.length}`, movies.map(cardEl).join('')));
-          if (shows.length) blocks.push(sectionHtml('Elementum · Series', `${shows.length}`, shows.map(cardEl).join('')));
+          const mCards = movies.map(m => { const idx = elPool.push(m) - 1; return cardEl(m, idx); });
+          const sCards = shows.map(m => { const idx = elPool.push(m) - 1; return cardEl(m, idx); });
+          if (movies.length) blocks.push(sectionHtml('Elementum · Películas', `${movies.length}`, mCards.join('')));
+          if (shows.length) blocks.push(sectionHtml('Elementum · Series', `${shows.length}`, sCards.join('')));
         }
         if (source !== 'elementum') {
           const { movies, series, cols, people } = await API.searchAll(q);
@@ -815,6 +833,12 @@
           if (cols.length) blocks.push(sectionHtml(t.collections, `${cols.length}`, cols.map(posterCard).join('')));
         }
         resEl.innerHTML = blocks.join('') || `<div class="loader-wrap">Sin resultados para «${esc(q)}»</div>`;
+        resEl.querySelectorAll('[data-open-el-idx]').forEach(el => {
+          el.onclick = () => {
+            pendingElItem = elPool[Number(el.dataset.openElIdx)] || null;
+            go('elementum');
+          };
+        });
         bindNav(resEl);
       }, 300);
     };
@@ -2086,11 +2110,18 @@
           } catch (e) { body.innerHTML = `<div class="error-text">${esc(e.message)}</div>`; }
         };
         loadQ();
-        queueTimer = setInterval(() => { if (route.name === 'elementum' && tab === 'queue') loadQ(); else clearInterval(queueTimer); }, 4000);
+        clearInterval(globalElQueueTimer);
+        queueTimer = setInterval(() => { if (route.name === 'elementum' && tab === 'queue') loadQ(); else { clearInterval(queueTimer); clearInterval(globalElQueueTimer); } }, 4000);
+        globalElQueueTimer = queueTimer;
       }
     };
     const loadTab = () => { if (tab === 'search') paint(''); else paint(null); };
     loadTab();
+    if (pendingElItem) {
+      const target = pendingElItem;
+      pendingElItem = null;
+      setTimeout(() => { try { openElDetail(target); } catch {} }, 40);
+    }
   }
 
   async function openElementumPlayer(item, uri, season, episode) {

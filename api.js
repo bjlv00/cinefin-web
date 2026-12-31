@@ -32,7 +32,7 @@
       preferredSubtitleLang: 'spa',
       subtitleSize: 22,
       creditsCountdownSeconds: 30,
-      defaultSearchSource: 'jellyfin', // 'jellyfin' | 'elementum'
+      defaultSearchSource: 'jellyfin', // 'jellyfin' | 'elementum' | 'both'
       itemTrackPrefs: {},
       elementumEnabled: false,
       elementumUrl: '',
