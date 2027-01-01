@@ -8,6 +8,7 @@
     home: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3 3 10.5V21h6v-6h6v6h6V10.5L12 3z"/></svg>',
     collections: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-3 9h-4v4h-2v-4H7V9h4V5h2v4h4v2z"/></svg>',
     catalog: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M18 4l2 4h-3l-2-4h-2l2 4h-3l-2-4H8l2 4H7L5 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V4h-4z"/></svg>',
+    favorites: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>',
     search: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zM9.5 14C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>',
     history: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6c0-3.87 3.13-7 7-7s7 3.13 7 7-3.13 7-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.954 8.954 0 0 0 13 21a9 9 0 0 0 0-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z"/></svg>',
     elementum: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM19 18H6c-2.21 0-4-1.79-4-4s1.79-4 4-4h.71C7.37 7.69 9.48 6 12 6c3.04 0 5.5 2.46 5.5 5.5v.5H19c1.66 0 3 1.34 3 3s-1.34 3-3 3z"/></svg>',
@@ -200,6 +201,7 @@
       ['home', t.navHome, ICONS.home],
       ['collections', t.navCollections, ICONS.collections],
       ['catalog', t.navCatalog, ICONS.catalog],
+      ['favorites', API.state.lang === 'en' ? 'Favorites' : 'Favoritos', ICONS.favorites],
       ['search', t.navSearch, ICONS.search],
       ['history', t.navHistory, ICONS.history]
     ];
@@ -286,6 +288,7 @@
   // ---- Views ----
 
   function render() {
+    applyUiFontScale(API.state.uiFontScale || 1);
     if (!API.isAuth()) { renderLogin(); return; }
     const shell = `<div class="shell">${sidebarHtml(route.name)}<main class="main" id="main-view">${loaderHtml()}</main></div>`;
     appEl.innerHTML = shell;
@@ -296,6 +299,7 @@
       case 'collections': renderCollections(view); break;
       case 'collection': renderCollectionDetail(view, route.id); break;
       case 'catalog': renderCatalog(view); break;
+      case 'favorites': renderFavorites(view); break;
       case 'search': renderSearch(view); break;
       case 'detail': renderDetail(view, route.id); break;
       case 'person': renderPerson(view, route.id, route.personName); break;
@@ -440,6 +444,12 @@
       }
     }
     return out;
+  }
+
+  function applyUiFontScale(scale) {
+    const s = [0.9, 1, 1.15, 1.3].includes(Number(scale)) ? Number(scale) : 1;
+    if (appEl) appEl.style.zoom = s === 1 ? '' : String(s);
+    return s;
   }
 
   function applyCueSize(px, bottomPct = API.state.subtitleBottomPct || 0) {
@@ -990,14 +1000,19 @@
     const isSeries = item.Type === 'Series';
     const isEpisode = item.Type === 'Episode';
     // Fast single-batch load for Series: seasons + ALL episodes in parallel (instant 0ms tab switching!)
-    const [similar, cols, moreByDir, rawSeasons, rawAllEpisodes, specialFeatures] = await Promise.all([
+    const [similar, moreByDir, rawSeasons, rawAllEpisodes, specialFeatures] = await Promise.all([
       API.getSimilar(id).catch(() => []),
-      API.getCollectionsForItem(id).catch(() => []),
       directors[0]?.Id ? API.getItems({ IncludeItemTypes: 'Movie,Series', PersonIds: directors[0].Id, SortBy: 'ProductionYear,SortName', SortOrder: 'Descending', Limit: 24 }).then(r => (r.Items || []).filter(m => m.Id !== item.Id)).catch(() => []) : Promise.resolve([]),
       isSeries ? API.getSeasons(id).catch(() => []) : Promise.resolve([]),
       isSeries ? API.getEpisodes(id, null).catch(() => []) : Promise.resolve([]),
       API.getSpecialFeatures(id).catch(() => [])
     ]);
+    const directorIds = new Set(directors.map(d => d.Id).filter(Boolean));
+    const moreByDirIds = new Set(moreByDir.map(m => m.Id));
+    const filteredSimilar = similar.filter(m =>
+      !moreByDirIds.has(m.Id) &&
+      !(m.People || []).some(p => p.Type === 'Director' && directorIds.has(p.Id))
+    );
     const allEpisodes = rawAllEpisodes.sort((a, b) => (a.ParentIndexNumber || 0) - (b.ParentIndexNumber || 0) || (a.IndexNumber || 0) - (b.IndexNumber || 0));
     const effectiveSeasons = rawSeasons.length
       ? rawSeasons.map(s => ({ key: s.Id, name: s.Name || `T${s.IndexNumber || 1}`, num: s.IndexNumber || 1 }))
@@ -1134,9 +1149,8 @@
     <div id="dt-seasons-slot">${drawSeriesSection()}</div>
     ${specialFeatures.length ? sectionHtml(API.state.lang==='en'?'Extras & special features':'Extras y contenido adicional', `${specialFeatures.length} ${API.state.lang==='en'?'EXTRAS':'EXTRAS'}`, specialFeatures.map(sf => `<div class="land-card" data-play-extra="${esc(sf.Id)}" style="cursor:pointer"><div class="land-thumb">${API.thumbImg(sf, 480) || API.primaryImg(sf, 480) ? `<img loading="lazy" src="${esc(API.thumbImg(sf, 480) || API.primaryImg(sf, 480))}">` : ''}</div><div class="card-title">${esc(sf.Name)}</div><div class="card-sub">${esc(API.fmtRuntime(sf.RunTimeTicks) || sf.ExtraType || 'Extra')}</div></div>`).join('')) : ''}
     ${cast.length ? sectionHtml(t.cast, `${cast.length} ${API.state.lang==='en'?'ACTORS':'INTÉRPRETES'}`, cast.map(p => `<div class="person-card" data-open-person="${esc(p.Id)}" data-person-name="${esc(p.Name)}"><div class="person-avatar">${API.personImg(p.Id, p.PrimaryImageTag) ? `<img loading="lazy" src="${esc(API.personImg(p.Id, p.PrimaryImageTag))}">` : '●'}</div><div class="person-name">${esc(p.Name)}</div><div class="person-role">${esc(p.Role || '')}</div></div>`).join('')) : ''}
-    ${similar.length ? sectionHtml(t.similar, t.similarEye, similar.map(posterCard).join('')) : ''}
-    ${moreByDir.length && directors[0] ? sectionHtml(`${t.moreBy} ${directors[0].Name}`, t.moreByEye, moreByDir.map(posterCard).join(''), `<button class="btn ghost" data-open-person="${esc(directors[0].Id)}" data-person-name="${esc(directors[0].Name)}">${esc(t.viewFilmography)}</button>`) : ''}
-    ${cols.length ? sectionHtml(t.inCols, t.collections.toUpperCase(), cols.map(posterCard).join('')) : ''}`;
+    ${filteredSimilar.length ? sectionHtml(t.similar, t.similarEye, filteredSimilar.map(posterCard).join('')) : ''}
+    ${moreByDir.length && directors[0] ? sectionHtml(`${t.moreBy} ${directors[0].Name}`, t.moreByEye, moreByDir.map(posterCard).join(''), `<button class="btn ghost" data-open-person="${esc(directors[0].Id)}" data-person-name="${esc(directors[0].Name)}">${esc(t.viewFilmography)}</button>`) : ''}`;
 
     bindNav(view);
     applyDynamicAccent(view.querySelector('.detail-backdrop'), poster || bg);
@@ -1306,6 +1320,16 @@
     paint();
   }
 
+  async function renderFavorites(view) {
+    const en = API.state.lang === 'en';
+    const res = await API.getItems({ IncludeItemTypes: 'Movie,Series', Filters: 'IsFavorite', SortBy: 'DateCreated,SortName', SortOrder: 'Descending', Limit: 200 });
+    const items = res.Items || [];
+    view.innerHTML = `<div class="page-pad" style="display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap">
+      <div><div class="eyebrow">${items.length} ${en ? 'TITLES' : 'TÍTULOS'}</div><h1 style="margin:4px 0 0">${en ? 'Favorites' : 'Favoritos'}</h1></div>
+    </div>${items.length ? `<div class="grid">${items.map(posterCard).join('')}</div>` : `<div class="page-pad" style="color:var(--text-sec)">${en ? 'You have no favorite titles yet.' : 'Aún no tienes títulos marcados como favoritos.'}</div>`}`;
+    bindNav(view);
+  }
+
   async function renderHistory(view) {
     const t = T();
     const res = await API.getItems({ IncludeItemTypes: 'Movie,Episode', Filters: 'IsPlayed', SortBy: 'DatePlayed', SortOrder: 'Descending', Limit: 160 });
@@ -1398,6 +1422,9 @@
           <button class="chip ${!st.dynamicAccent?'active':''}" data-dyn-acc="0">${API.state.lang==='en'?'Gold (default)':'Dorado (por defecto)'}</button>
           <button class="chip ${st.dynamicAccent?'active':''}" data-dyn-acc="1">${API.state.lang==='en'?'Adaptive':'Adaptativo'}</button>
         </div></div>
+        <div class="setting-group"><h4>${API.state.lang==='en'?'Interface font size':'Tamaño de letra de la interfaz'}</h4><div class="chips wrap">
+          ${[[0.9, API.state.lang==='en'?'Small':'Pequeño'], [1, 'Normal'], [1.15, API.state.lang==='en'?'Large':'Grande'], [1.3, API.state.lang==='en'?'Extra large':'Muy grande']].map(([val, lbl]) => `<button class="chip ${(Number(st.uiFontScale)||1)===val?'active':''}" data-ui-fs="${val}">${lbl}</button>`).join('')}
+        </div></div>
       </div>
 
       <div class="card-panel">
@@ -1414,7 +1441,7 @@
       <div class="card-panel">
         <div class="eyebrow">${esc(t.licenseSection)}</div>
         <div>GNU General Public License v3.0 (GPL-3.0)</div>
-        <div style="font-size:13px;color:var(--text-sec)">Cinefin Web v1.7.0 · Código fuente: <a href="https://github.com/bjlv00/cinefin-web" target="_blank" rel="noopener">github.com/bjlv00/cinefin-web</a></div>
+        <div style="font-size:13px;color:var(--text-sec)">Cinefin Web v1.8.0 · Código fuente: <a href="https://github.com/bjlv00/cinefin-web" target="_blank" rel="noopener">github.com/bjlv00/cinefin-web</a></div>
         <div style="font-size:12px;color:var(--text-muted)">Incluye hls.js (Apache 2.0). Cliente independiente no afiliado con Jellyfin.</div>
       </div>
 
@@ -1459,6 +1486,7 @@
     view.querySelectorAll('[data-cc]').forEach(b => b.onclick = () => { API.updateSettings({ creditsCountdownSeconds: Number(b.dataset.cc) }); renderSettings(view); });
     view.querySelectorAll('[data-def-srch]').forEach(b => b.onclick = () => { API.updateSettings({ defaultSearchSource: b.dataset.defSrch }); renderSettings(view); });
     view.querySelectorAll('[data-dyn-acc]').forEach(b => b.onclick = () => { API.updateSettings({ dynamicAccent: b.dataset.dynAcc === '1' }); renderSettings(view); });
+    view.querySelectorAll('[data-ui-fs]').forEach(b => b.onclick = () => { const sc = applyUiFontScale(Number(b.dataset.uiFs)); API.updateSettings({ uiFontScale: sc }); renderSettings(view); });
     document.getElementById('st-sync')?.addEventListener('click', openSyncPlayModal);
     document.getElementById('el-toggle-exp')?.addEventListener('click', () => { elSettingsExpanded = !elSettingsExpanded; renderSettings(view); });
     view.querySelectorAll('[data-el-en]').forEach(b => b.onclick = () => { API.updateSettings({ elementumEnabled: b.dataset.elEn === '1' }); render(); });
@@ -1622,6 +1650,7 @@
       }).catch(() => {});
     }
 
+    clearInterval(globalSsTimer); globalSsTimer = null;
     modalRoot.innerHTML = `<div class="player-overlay" id="pl-root">
       <video id="pl-vid" playsinline crossorigin="anonymous"></video>
       <div id="pl-loader" style="position:fixed;inset:0;display:grid;place-items:center;pointer-events:none;z-index:202">${reelSvg(58)}</div>
@@ -1979,7 +2008,8 @@
     vid.onplaying = () => { loader.style.display = 'none'; };
     vid.onended = () => {
       if (sleepEnd) { toast(API.state.lang==='en'?'Sleep timer ended':'Temporizador de apagado finalizado'); cleanup(); return; }
-      if (nextEp && !nextEpDismissed && creditsSec > 0) { const n = nextEp; cleanup(); openPlayer(n, null, false); }
+      if (nextEp && !nextEpDismissed && creditsSec > 0) { const n = nextEp; cleanup(); openPlayer(n, null, false); return; }
+      cleanup();
     };
     vid.onclick = () => {
       if (openPanel) { openPanel = null; drawPanel(); return; }
@@ -2140,6 +2170,7 @@
 
   // ---- Screensaver ----
   async function openScreensaver() {
+    if (document.getElementById('pl-root')) return;
     const items = ((await API.getItems({ IncludeItemTypes: 'Movie', SortBy: 'Random', Limit: 40 })).Items || []).filter(m => m.BackdropImageTags?.length);
     if (!items.length) return toast('No hay fondos disponibles');
     let idx = 0;

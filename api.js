@@ -32,6 +32,7 @@
       preferredSubtitleLang: 'spa',
       subtitleSize: 22,
       subtitleBottomPct: 0,
+      uiFontScale: 1,
       dynamicAccent: false,
       creditsCountdownSeconds: 30,
       defaultSearchSource: 'jellyfin', // 'jellyfin' | 'elementum' | 'both'

@@ -1,4 +1,4 @@
-const CACHE = 'cinefin-web-v20';
+const CACHE = 'cinefin-web-v21';
 const SHELL = ['./', './index.html', './styles.css', './i18n.js', './api.js', './app.js', './manifest.json', './icon.svg'];
 
 self.addEventListener('install', (e) => {
