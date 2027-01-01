@@ -442,8 +442,9 @@
     return out;
   }
 
-  function applyCueSize(px) {
+  function applyCueSize(px, bottomPct = API.state.subtitleBottomPct || 0) {
     const clamped = Math.max(14, Math.min(36, px || 22));
+    const pct = Math.max(0, Math.min(24, Number(bottomPct) || 0));
     let el = document.getElementById('cinefin-cue-size');
     if (!el) {
       el = document.createElement('style');
@@ -451,7 +452,57 @@
       document.head.appendChild(el);
     }
     el.textContent = `video::cue { font-size: ${clamped}px !important; }`;
+    const vid = document.getElementById('pl-vid');
+    if (vid?.textTracks) {
+      for (let i = 0; i < vid.textTracks.length; i++) {
+        const cues = vid.textTracks[i].cues;
+        if (!cues) continue;
+        for (let j = 0; j < cues.length; j++) {
+          try { cues[j].line = pct > 0 ? Math.max(52, 94 - pct) : 'auto'; } catch {}
+        }
+      }
+    }
     return clamped;
+  }
+
+  function applyDynamicAccent(el, imgUrl) {
+    if (!el || !imgUrl || !API.state.dynamicAccent) return;
+    try {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        try {
+          const c = document.createElement('canvas');
+          c.width = 20; c.height = 20;
+          const ctx = c.getContext('2d');
+          ctx.drawImage(img, 0, 0, 20, 20);
+          const data = ctx.getImageData(0, 0, 20, 20).data;
+          let r = 0, g = 0, b = 0, wSum = 0;
+          for (let i = 0; i < data.length; i += 4) {
+            const pr = data[i], pg = data[i+1], pb = data[i+2];
+            const mx = Math.max(pr, pg, pb), mn = Math.min(pr, pg, pb);
+            const sat = mx ? (mx - mn) / mx : 0;
+            const lum = (pr + pg + pb) / 3;
+            const w = (lum > 28 && lum < 235) ? (0.4 + sat * 2.5) : 0.05;
+            r += pr * w; g += pg * w; b += pb * w; wSum += w;
+          }
+          if (wSum > 0) {
+            const rr = Math.round(r / wSum), gg = Math.round(g / wSum), bb = Math.round(b / wSum);
+            el.style.setProperty('--dyn-accent', `rgba(${rr},${gg},${bb},0.28)`);
+            el.style.setProperty('--dyn-accent-border', `rgba(${rr},${gg},${bb},0.52)`);
+            el.classList.add('has-dyn-accent');
+          }
+        } catch {}
+      };
+      img.src = imgUrl;
+    } catch {}
+  }
+
+  function mediaSourceLabel(s) {
+    const v = (s.MediaStreams || []).find(st => st.Type === 'Video');
+    const res = v?.Width ? (v.Width >= 3800 ? '4K' : v.Width >= 1900 ? '1080p' : v.Width >= 1200 ? '720p' : `${v.Height || ''}p`) : '';
+    const hdr = v?.VideoRange && /hdr|dovi|dolby/i.test(v.VideoRange) ? 'HDR' : '';
+    return [res, hdr, s.Container?.toUpperCase(), s.Size ? (s.Size/1073741824).toFixed(1)+' GB' : '', s.Name].filter(Boolean).join(' · ');
   }
 
   async function renderHome(view) {
@@ -489,6 +540,7 @@
         clearInterval(heroTimer); heroTimer = null;
         view.innerHTML = `<div id="hero-slot">${heroHtml()}</div>
           ${d.watchlistItems.length ? sectionHtml(t.watchlist, `${d.watchlistItems.length} ${API.state.lang==='en'?'TITLES':'TÍTULOS'}`, d.watchlistItems.map(i => posterCard(i, true)).join('')) : ''}
+          ${d.recommendedItems?.length ? sectionHtml(API.state.lang==='en'?'Recommended for you today':'Recomendado para ti hoy', API.state.lang==='en'?'DAILY PICKS':'PARA TI · HOY', d.recommendedItems.map(posterCard).join('')) : ''}
           ${d.hiddenGems.length ? sectionHtml(t.hiddenGems, t.hiddenGemsEye, d.hiddenGems.map(posterCard).join('')) : ''}
           ${d.anniversaries.length ? sectionHtml(t.onThisDay, t.onThisDayEye, d.anniversaries.map(posterCard).join('')) : ''}
           ${d.seasonalItems.length ? sectionHtml(d.seasonalTitle, API.state.lang==='en'?'SEASONAL':'TEMPORADA', d.seasonalItems.map(posterCard).join('')) : ''}
@@ -938,12 +990,13 @@
     const isSeries = item.Type === 'Series';
     const isEpisode = item.Type === 'Episode';
     // Fast single-batch load for Series: seasons + ALL episodes in parallel (instant 0ms tab switching!)
-    const [similar, cols, moreByDir, rawSeasons, rawAllEpisodes] = await Promise.all([
+    const [similar, cols, moreByDir, rawSeasons, rawAllEpisodes, specialFeatures] = await Promise.all([
       API.getSimilar(id).catch(() => []),
       API.getCollectionsForItem(id).catch(() => []),
       directors[0]?.Id ? API.getItems({ IncludeItemTypes: 'Movie,Series', PersonIds: directors[0].Id, SortBy: 'ProductionYear,SortName', SortOrder: 'Descending', Limit: 24 }).then(r => (r.Items || []).filter(m => m.Id !== item.Id)).catch(() => []) : Promise.resolve([]),
       isSeries ? API.getSeasons(id).catch(() => []) : Promise.resolve([]),
-      isSeries ? API.getEpisodes(id, null).catch(() => []) : Promise.resolve([])
+      isSeries ? API.getEpisodes(id, null).catch(() => []) : Promise.resolve([]),
+      API.getSpecialFeatures(id).catch(() => [])
     ]);
     const allEpisodes = rawAllEpisodes.sort((a, b) => (a.ParentIndexNumber || 0) - (b.ParentIndexNumber || 0) || (a.IndexNumber || 0) - (b.IndexNumber || 0));
     const effectiveSeasons = rawSeasons.length
@@ -1044,7 +1097,7 @@
             })()}
             ${directors.length ? `<div class="chips wrap" style="align-items:center"><span style="color:var(--text-muted);font-size:13px">${esc(t.directedBy)}</span>${directors.map(d => `<button class="chip" data-open-person="${esc(d.Id)}" data-person-name="${esc(d.Name)}">${esc(d.Name)}</button>`).join('')}</div>` : ''}
             <p class="detail-overview">${esc(item.Overview || '')}</p>
-            ${(item.MediaSources?.length || 0) > 1 ? `<div><div class="eyebrow" style="margin-bottom:6px">${esc(t.version)}</div><div class="chips wrap">${item.MediaSources.map((s,i) => `<button class="chip ${i===0?'active':''}" data-src="${esc(s.Id)}">${esc([s.Container?.toUpperCase(), s.Size ? (s.Size/1073741824).toFixed(1)+' GB' : '', s.Name].filter(Boolean).join(' · '))}</button>`).join('')}</div></div>` : ''}
+            ${(item.MediaSources?.length || 0) > 1 ? `<div><div class="eyebrow" style="margin-bottom:6px">${esc(t.version)}</div><div class="chips wrap">${item.MediaSources.map((s,i) => `<button class="chip ${i===0?'active':''}" data-src="${esc(s.Id)}">${esc(mediaSourceLabel(s))}</button>`).join('')}</div></div>` : ''}
             <div class="hero-actions" style="margin-top:4px">
               <button class="btn primary" id="dt-play-es">▶ ${esc(t.playEs + nextEpLabel)}</button>
               <button class="btn" id="dt-play-sub">${esc(t.playSub)}</button>
@@ -1079,12 +1132,18 @@
       <button class="btn" data-open-item="${esc(doubleFeature.Id)}" data-type="Movie">${esc(t.details)}</button>
     </div>` : ''}
     <div id="dt-seasons-slot">${drawSeriesSection()}</div>
+    ${specialFeatures.length ? sectionHtml(API.state.lang==='en'?'Extras & special features':'Extras y contenido adicional', `${specialFeatures.length} ${API.state.lang==='en'?'EXTRAS':'EXTRAS'}`, specialFeatures.map(sf => `<div class="land-card" data-play-extra="${esc(sf.Id)}" style="cursor:pointer"><div class="land-thumb">${API.thumbImg(sf, 480) || API.primaryImg(sf, 480) ? `<img loading="lazy" src="${esc(API.thumbImg(sf, 480) || API.primaryImg(sf, 480))}">` : ''}</div><div class="card-title">${esc(sf.Name)}</div><div class="card-sub">${esc(API.fmtRuntime(sf.RunTimeTicks) || sf.ExtraType || 'Extra')}</div></div>`).join('')) : ''}
     ${cast.length ? sectionHtml(t.cast, `${cast.length} ${API.state.lang==='en'?'ACTORS':'INTÉRPRETES'}`, cast.map(p => `<div class="person-card" data-open-person="${esc(p.Id)}" data-person-name="${esc(p.Name)}"><div class="person-avatar">${API.personImg(p.Id, p.PrimaryImageTag) ? `<img loading="lazy" src="${esc(API.personImg(p.Id, p.PrimaryImageTag))}">` : '●'}</div><div class="person-name">${esc(p.Name)}</div><div class="person-role">${esc(p.Role || '')}</div></div>`).join('')) : ''}
     ${similar.length ? sectionHtml(t.similar, t.similarEye, similar.map(posterCard).join('')) : ''}
     ${moreByDir.length && directors[0] ? sectionHtml(`${t.moreBy} ${directors[0].Name}`, t.moreByEye, moreByDir.map(posterCard).join(''), `<button class="btn ghost" data-open-person="${esc(directors[0].Id)}" data-person-name="${esc(directors[0].Name)}">${esc(t.viewFilmography)}</button>`) : ''}
     ${cols.length ? sectionHtml(t.inCols, t.collections.toUpperCase(), cols.map(posterCard).join('')) : ''}`;
 
     bindNav(view);
+    applyDynamicAccent(view.querySelector('.detail-backdrop'), poster || bg);
+    view.querySelectorAll('[data-play-extra]').forEach(card => card.onclick = () => {
+      const ex = specialFeatures.find(x => x.Id === card.dataset.playExtra);
+      if (ex) openPlayer(ex, null, false);
+    });
     const bindSeasonTabs = () => {
       const slot = document.getElementById('dt-seasons-slot');
       if (!slot) return;
@@ -1335,6 +1394,10 @@
           <button class="chip ${st.defaultSearchSource==='elementum'?'active':''}" data-def-srch="elementum">Elementum</button>
           <button class="chip ${st.defaultSearchSource==='both'?'active':''}" data-def-srch="both">${API.state.lang==='en'?'Both':'Ambos'}</button>
         </div></div>
+        <div class="setting-group"><h4>${API.state.lang==='en'?'Dynamic accent color from poster':'Color de acento según el póster'}</h4><div class="chips wrap">
+          <button class="chip ${!st.dynamicAccent?'active':''}" data-dyn-acc="0">${API.state.lang==='en'?'Gold (default)':'Dorado (por defecto)'}</button>
+          <button class="chip ${st.dynamicAccent?'active':''}" data-dyn-acc="1">${API.state.lang==='en'?'Adaptive':'Adaptativo'}</button>
+        </div></div>
       </div>
 
       <div class="card-panel">
@@ -1351,7 +1414,7 @@
       <div class="card-panel">
         <div class="eyebrow">${esc(t.licenseSection)}</div>
         <div>GNU General Public License v3.0 (GPL-3.0)</div>
-        <div style="font-size:13px;color:var(--text-sec)">Cinefin Web v1.5.0 · Código fuente: <a href="https://github.com/bjlv00/cinefin-web" target="_blank" rel="noopener">github.com/bjlv00/cinefin-web</a></div>
+        <div style="font-size:13px;color:var(--text-sec)">Cinefin Web v1.7.0 · Código fuente: <a href="https://github.com/bjlv00/cinefin-web" target="_blank" rel="noopener">github.com/bjlv00/cinefin-web</a></div>
         <div style="font-size:12px;color:var(--text-muted)">Incluye hls.js (Apache 2.0). Cliente independiente no afiliado con Jellyfin.</div>
       </div>
 
@@ -1395,6 +1458,7 @@
     view.querySelectorAll('[data-br]').forEach(b => b.onclick = () => { API.updateSettings({ maxBitrateMbps: Number(b.dataset.br) }); renderSettings(view); });
     view.querySelectorAll('[data-cc]').forEach(b => b.onclick = () => { API.updateSettings({ creditsCountdownSeconds: Number(b.dataset.cc) }); renderSettings(view); });
     view.querySelectorAll('[data-def-srch]').forEach(b => b.onclick = () => { API.updateSettings({ defaultSearchSource: b.dataset.defSrch }); renderSettings(view); });
+    view.querySelectorAll('[data-dyn-acc]').forEach(b => b.onclick = () => { API.updateSettings({ dynamicAccent: b.dataset.dynAcc === '1' }); renderSettings(view); });
     document.getElementById('st-sync')?.addEventListener('click', openSyncPlayModal);
     document.getElementById('el-toggle-exp')?.addEventListener('click', () => { elSettingsExpanded = !elSettingsExpanded; renderSettings(view); });
     view.querySelectorAll('[data-el-en]').forEach(b => b.onclick = () => { API.updateSettings({ elementumEnabled: b.dataset.elEn === '1' }); render(); });
@@ -1519,7 +1583,27 @@
     let forceTranscode = false, hudVis = true, showDiag = false, openPanel = null, hudTimeout = null;
     let sleepTimer = null, sleepEnd = false, sleepLabel = 'Off', aspectMode = 'contain';
     let volOsdTimer = null, nextEp = null, nextEpDismissed = false, nextEpAutoTimer = null;
-    let subSize = applyCueSize(API.state.subtitleSize || 22);
+    let selectedMediaSourceId = mediaSourceId || item.MediaSources?.[0]?.Id || null;
+    let subSize = applyCueSize(API.state.subtitleSize || 22, API.state.subtitleBottomPct || 0);
+    let subBottomPct = API.state.subtitleBottomPct || 0;
+    let subDelaySec = 0;
+    let remoteSubResults = null;
+    let remoteSubLoading = false;
+    let remoteSubLang = API.state.lang === 'en' ? 'eng' : 'spa';
+    const cueOrigTimes = new WeakMap();
+    const applySubDelay = () => {
+      if (!vid?.textTracks) return;
+      for (let i = 0; i < vid.textTracks.length; i++) {
+        const cues = vid.textTracks[i].cues;
+        if (!cues) continue;
+        for (let j = 0; j < cues.length; j++) {
+          const c = cues[j];
+          if (!cueOrigTimes.has(c)) cueOrigTimes.set(c, [c.startTime, c.endTime]);
+          const [os, oe] = cueOrigTimes.get(c);
+          try { c.startTime = Math.max(0, os + subDelaySec); c.endTime = Math.max(0.1, oe + subDelaySec); } catch {}
+        }
+      }
+    };
     let plan = null;
     const speeds = [0.75, 1, 1.25, 1.5];
     const chapters = (item.Chapters || []).filter(c => typeof c.StartPositionTicks === 'number');
@@ -1548,11 +1632,15 @@
           ${item.SeriesId ? `<button class="btn" id="pl-series">📺 ${esc(API.state.lang==='en'?'Series':'Ver serie')}</button>` : ''}
           ${syncGroup ? `<span class="syncplay-pill">👥 ${esc(syncGroup.name)}</span>` : ''}
           <button class="btn" id="pl-cast" title="Chromecast / Emitir">Cast</button>
+          ${(item.MediaSources?.length || 0) > 1 ? `<button class="btn" id="pl-ver">${esc(API.state.lang==='en'?'Version':'Versión')}</button>` : ''}
           <button class="btn" id="pl-info">${esc(t.info)}</button>
           <button class="btn" id="pl-mode">HLS</button>
         </div>
         <div class="player-bottom">
-          <input id="pl-seek" class="seek-input" type="range" min="0" max="100" value="0">
+          <div class="seek-wrap">
+            <div id="pl-trickplay" class="trickplay-preview" style="display:none"><div class="trickplay-tile" id="pl-tp-tile"></div><div class="trickplay-time" id="pl-tp-time">00:00</div></div>
+            <input id="pl-seek" class="seek-input" type="range" min="0" max="100" value="0">
+          </div>
           <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--text-sec)"><span id="pl-cur">00:00</span><span id="pl-rem"></span></div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
             <button class="btn primary" id="pl-pp">❚❚ ${esc(t.pause)}</button>
@@ -1608,16 +1696,45 @@
         </div>`;
       } else if (openPanel === 'subs') {
         const tracks = plan?.subs || [];
-        html = `<div class="player-diag" style="top:auto;bottom:130px;max-height:58vh;display:flex;flex-direction:column;gap:8px"><div class="eyebrow">${esc(t.subtitles.toUpperCase())}${tracks.length ? ` (${tracks.length})` : ''}</div>
-          <div style="display:flex;gap:6px;align-items:center">
+        const delayLabel = `${subDelaySec > 0 ? '+' : ''}${subDelaySec.toFixed(1)}s`;
+        const remoteHtml = remoteSubLoading
+          ? `<div style="font-size:12px;color:var(--text-sec)">${API.state.lang==='en'?'Searching…':'Buscando en Jellyfin…'}</div>`
+          : (Array.isArray(remoteSubResults)
+              ? (remoteSubResults.length
+                  ? remoteSubResults.slice(0, 12).map((rs, idx) => `<button class="btn" data-dl-rsub="${esc(rs.Id || '')}" style="text-align:left;font-size:12px;justify-content:space-between"><span>${esc((rs.Name || rs.Format || 'Sub').slice(0, 48))}</span><span style="color:var(--accent)">${esc((rs.ThreeLetterISOLanguageName || remoteSubLang).toUpperCase())}</span></button>`).join('')
+                  : `<div style="font-size:12px;color:var(--text-sec)">${API.state.lang==='en'?'No remote subtitles found':'Sin resultados remotos'}</div>`)
+              : '');
+        html = `<div class="player-diag" style="top:auto;bottom:130px;max-height:66vh;min-width:290px;display:flex;flex-direction:column;gap:8px"><div class="eyebrow">${esc(t.subtitles.toUpperCase())}${tracks.length ? ` (${tracks.length})` : ''}</div>
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
             <button class="btn" id="pl-sub-dec">A-</button>
-            <span id="pl-sub-val" style="min-width:46px;text-align:center;color:var(--accent-focus);font-weight:700">${subSize}px</span>
+            <span id="pl-sub-val" style="min-width:44px;text-align:center;color:var(--accent-focus);font-weight:700">${subSize}px</span>
             <button class="btn" id="pl-sub-inc">A+</button>
+            <button class="btn" id="pl-sub-pos-dn" title="Bajar">↓</button>
+            <span id="pl-sub-pos-val" style="min-width:34px;text-align:center;font-size:12px;color:var(--text-sec)">${subBottomPct}%</span>
+            <button class="btn" id="pl-sub-pos-up" title="Subir">↑</button>
           </div>
-          <div style="display:flex;flex-direction:column;gap:6px;overflow-y:auto;max-height:40vh;padding-right:4px">
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+            <span style="font-size:11px;color:var(--text-sec)">${API.state.lang==='en'?'Delay':'Desfase'}:</span>
+            <button class="btn" id="pl-sub-dly-m">-0.5s</button>
+            <button class="btn" id="pl-sub-dly-0">${esc(delayLabel)}</button>
+            <button class="btn" id="pl-sub-dly-p">+0.5s</button>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:6px;overflow-y:auto;max-height:38vh;padding-right:4px">
             <button class="btn ${activeSubIdx===-1?'primary':''}" data-sub-idx="-1">Off</button>
             ${tracks.map((s, i) => `<button class="btn ${activeSubIdx===i?'primary':''}" data-sub-idx="${i}">${esc(s.label)}</button>`).join('')}
+            <div class="eyebrow" style="margin-top:8px">${API.state.lang==='en'?'REMOTE SUBTITLES':'SUBTÍTULOS REMOTOS'}</div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button class="chip ${remoteSubLang==='spa'?'active':''}" data-rsub-lang="spa">ES</button>
+              <button class="chip ${remoteSubLang==='eng'?'active':''}" data-rsub-lang="eng">EN</button>
+              <button class="btn" id="pl-rsub-search">⌕ ${API.state.lang==='en'?'Search':'Buscar'}</button>
+            </div>
+            ${remoteHtml}
           </div>
+        </div>`;
+      } else if (openPanel === 'version') {
+        const srcs = item.MediaSources || [];
+        html = `<div class="player-diag" style="top:auto;bottom:130px;max-height:50vh;overflow-y:auto;display:flex;flex-direction:column;gap:6px"><div class="eyebrow">${esc((API.state.lang==='en'?'VERSION / EDITION':'VERSIÓN / EDICIÓN'))}</div>
+          ${srcs.map(s => `<button class="btn ${selectedMediaSourceId===s.Id?'primary':''}" data-pl-src="${esc(s.Id)}">${esc(mediaSourceLabel(s))}</button>`).join('')}
         </div>`;
       } else if (openPanel === 'chap') {
         html = `<div class="player-diag" style="top:auto;bottom:130px;max-height:50vh;overflow-y:auto"><div class="eyebrow">${esc(t.chapters.toUpperCase())}</div>
@@ -1637,12 +1754,59 @@
         loadStream(curPos);
       });
       slot.querySelector('#pl-sub-dec')?.addEventListener('click', () => {
-        subSize = applyCueSize(subSize - 2); API.updateSettings({ subtitleSize: subSize });
+        subSize = applyCueSize(subSize - 2, subBottomPct); API.updateSettings({ subtitleSize: subSize });
         const v = document.getElementById('pl-sub-val'); if (v) v.textContent = `${subSize}px`; bump();
       });
       slot.querySelector('#pl-sub-inc')?.addEventListener('click', () => {
-        subSize = applyCueSize(subSize + 2); API.updateSettings({ subtitleSize: subSize });
+        subSize = applyCueSize(subSize + 2, subBottomPct); API.updateSettings({ subtitleSize: subSize });
         const v = document.getElementById('pl-sub-val'); if (v) v.textContent = `${subSize}px`; bump();
+      });
+      slot.querySelector('#pl-sub-pos-up')?.addEventListener('click', () => {
+        subBottomPct = Math.min(24, subBottomPct + 4);
+        API.updateSettings({ subtitleBottomPct: subBottomPct });
+        applyCueSize(subSize, subBottomPct);
+        const v = document.getElementById('pl-sub-pos-val'); if (v) v.textContent = `${subBottomPct}%`; bump();
+      });
+      slot.querySelector('#pl-sub-pos-dn')?.addEventListener('click', () => {
+        subBottomPct = Math.max(0, subBottomPct - 4);
+        API.updateSettings({ subtitleBottomPct: subBottomPct });
+        applyCueSize(subSize, subBottomPct);
+        const v = document.getElementById('pl-sub-pos-val'); if (v) v.textContent = `${subBottomPct}%`; bump();
+      });
+      slot.querySelector('#pl-sub-dly-m')?.addEventListener('click', () => {
+        subDelaySec = Math.round((subDelaySec - 0.5) * 10) / 10; applySubDelay(); drawPanel(); bump();
+      });
+      slot.querySelector('#pl-sub-dly-p')?.addEventListener('click', () => {
+        subDelaySec = Math.round((subDelaySec + 0.5) * 10) / 10; applySubDelay(); drawPanel(); bump();
+      });
+      slot.querySelector('#pl-sub-dly-0')?.addEventListener('click', () => {
+        subDelaySec = 0; applySubDelay(); drawPanel(); bump();
+      });
+      slot.querySelectorAll('[data-rsub-lang]').forEach(b => b.onclick = () => {
+        remoteSubLang = b.dataset.rsubLang; drawPanel(); bump();
+      });
+      slot.querySelector('#pl-rsub-search')?.addEventListener('click', async () => {
+        remoteSubLoading = true; drawPanel();
+        remoteSubResults = await API.searchRemoteSubtitles(item.Id, remoteSubLang);
+        remoteSubLoading = false; drawPanel(); bump();
+      });
+      slot.querySelectorAll('[data-dl-rsub]').forEach(b => b.onclick = async () => {
+        const sid = b.dataset.dlRsub;
+        if (!sid) return;
+        const curPos = Math.floor(vid.currentTime || startSec);
+        toast(API.state.lang==='en'?'Downloading subtitle…':'Descargando subtítulo…');
+        try {
+          await API.downloadRemoteSubtitle(item.Id, sid);
+          openPanel = null; drawPanel();
+          toast(API.state.lang==='en'?'Subtitle added, reloading…':'Subtítulo añadido, recargando…');
+          setTimeout(() => loadStream(curPos), 900);
+        } catch (e) { toast('Error: ' + e.message); }
+      });
+      slot.querySelectorAll('[data-pl-src]').forEach(b => b.onclick = () => {
+        selectedMediaSourceId = b.dataset.plSrc;
+        const curPos = Math.floor(vid.currentTime || startSec);
+        openPanel = null; drawPanel();
+        loadStream(curPos);
       });
       slot.querySelectorAll('[data-sub-idx]').forEach(b => b.onclick = () => {
         const idx = Number(b.dataset.subIdx);
@@ -1777,7 +1941,7 @@
       if (activeHls) { activeHls.destroy(); activeHls = null; }
       loader.style.display = 'grid';
       try {
-        plan = await API.getPlaybackPlan(item.Id, overrideStartSec * 10000000, forceTranscode, mediaSourceId, selectedAudioIdx);
+        plan = await API.getPlaybackPlan(item.Id, overrideStartSec * 10000000, forceTranscode, selectedMediaSourceId, selectedAudioIdx);
         document.getElementById('pl-mode').textContent = plan.method === 'Direct Play' ? 'Direct Play' : 'HLS';
         let defaultSubIdx = -1;
         if (preferSubs && plan.subs.length) {
@@ -1898,6 +2062,7 @@
     };
     document.getElementById('pl-fs').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.getElementById('pl-root')?.requestFullscreen?.();
     document.getElementById('pl-info').onclick = () => { showDiag = !showDiag; drawDiag(); bump(); };
+    document.getElementById('pl-ver')?.addEventListener('click', () => { openPanel = openPanel === 'version' ? null : 'version'; drawPanel(); bump(); });
     document.getElementById('pl-cast')?.addEventListener('click', () => {
       if (vid.remote && typeof vid.remote.prompt === 'function') {
         vid.remote.prompt().catch(() => {
@@ -1913,7 +2078,62 @@
       bump();
     });
     document.getElementById('pl-mode').onclick = () => { forceTranscode = !forceTranscode; loadStream(); };
-    document.getElementById('pl-seek').oninput = (e) => { if (vid.duration) vid.currentTime = (e.target.value / 100) * vid.duration; bump(); };
+    const getTrickplayMeta = () => {
+      const tpRoot = item.Trickplay || plan?.source?.Trickplay;
+      if (!tpRoot) return null;
+      const msKey = (selectedMediaSourceId && tpRoot[selectedMediaSourceId]) ? selectedMediaSourceId : Object.keys(tpRoot)[0];
+      const byWidth = msKey ? tpRoot[msKey] : null;
+      if (!byWidth) return null;
+      const widths = Object.keys(byWidth).map(Number).filter(n => !isNaN(n)).sort((a, b) => a - b);
+      const w = widths.find(x => x >= 240) || widths[widths.length - 1];
+      return w ? { width: w, info: byWidth[w] || byWidth[String(w)], msId: msKey } : null;
+    };
+    const updateTrickplayPreview = (pct) => {
+      const box = document.getElementById('pl-trickplay');
+      const tile = document.getElementById('pl-tp-tile');
+      const tm = document.getElementById('pl-tp-time');
+      if (!box || !tile || !tm || !vid.duration) return;
+      const sec = Math.max(0, Math.min(vid.duration, (pct / 100) * vid.duration));
+      tm.textContent = API.fmtDurSec(sec);
+      const clampedLeft = Math.max(10, Math.min(90, pct));
+      box.style.left = `${clampedLeft}%`;
+      const meta = getTrickplayMeta();
+      if (!meta?.info?.Interval) { tile.style.display = 'none'; box.style.display = 'flex'; return; }
+      const { Width, Height, TileWidth, TileHeight, Interval } = meta.info;
+      const tw = TileWidth || 10, th = TileHeight || 10;
+      const frameIdx = Math.max(0, Math.floor((sec * 1000) / Interval));
+      const perSheet = tw * th;
+      const sheetIdx = Math.floor(frameIdx / perSheet);
+      const inSheet = frameIdx % perSheet;
+      const col = inSheet % tw, row = Math.floor(inSheet / tw);
+      const scale = Math.min(1, 200 / (Width || 320));
+      const dw = Math.round((Width || 320) * scale), dh = Math.round((Height || 180) * scale);
+      tile.style.display = 'block';
+      tile.style.width = `${dw}px`;
+      tile.style.height = `${dh}px`;
+      tile.style.backgroundImage = `url("${API.trickplayTileUrl(item.Id, meta.width, sheetIdx, meta.msId)}")`;
+      tile.style.backgroundSize = `${dw * tw}px ${dh * th}px`;
+      tile.style.backgroundPosition = `-${col * dw}px -${row * dh}px`;
+      box.style.display = 'flex';
+    };
+    const seekEl = document.getElementById('pl-seek');
+    let tpHideTimer = null;
+    seekEl.oninput = (e) => {
+      const pct = Number(e.target.value);
+      if (vid.duration) vid.currentTime = (pct / 100) * vid.duration;
+      updateTrickplayPreview(pct);
+      clearTimeout(tpHideTimer);
+      tpHideTimer = setTimeout(() => { const b = document.getElementById('pl-trickplay'); if (b) b.style.display = 'none'; }, 1200);
+      bump();
+    };
+    seekEl.onmousemove = (e) => {
+      const r = seekEl.getBoundingClientRect();
+      if (!r.width || !vid.duration) return;
+      const pct = Math.max(0, Math.min(100, ((e.clientX - r.left) / r.width) * 100));
+      updateTrickplayPreview(pct);
+    };
+    seekEl.onmouseleave = () => { const b = document.getElementById('pl-trickplay'); if (b) b.style.display = 'none'; };
+    vid.addEventListener('loadedmetadata', () => { applyCueSize(subSize, subBottomPct); });
     loadStream();
     bump();
   }

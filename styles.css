@@ -586,6 +586,12 @@ button, input, select { font-family: inherit; }
 }
 .seek-input { width: 100%; accent-color: var(--accent); cursor: pointer; height: 8px; border-radius: 6px; transition: box-shadow 140ms, transform 140ms; }
 .seek-input:focus, .seek-input:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(222,192,143,0.45); transform: scaleY(1.25); }
+.seek-wrap { position: relative; width: 100%; }
+.trickplay-preview { position: absolute; bottom: 24px; transform: translateX(-50%); background: rgba(10,11,15,0.94); border: 1px solid rgba(196,162,111,0.55); border-radius: 8px; padding: 4px; box-shadow: 0 10px 28px rgba(0,0,0,0.72); pointer-events: none; z-index: 215; display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.trickplay-tile { border-radius: 5px; background-repeat: no-repeat; background-color: #0d0e12; }
+.trickplay-time { font-size: 11px; font-weight: 600; color: var(--accent-focus); font-variant-numeric: tabular-nums; }
+.detail-backdrop.has-dyn-accent::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 480px; pointer-events: none; z-index: 1; background: radial-gradient(ellipse 68% 72% at 22% 38%, var(--dyn-accent, rgba(196,162,111,0.22)), transparent 72%); }
+.detail-backdrop.has-dyn-accent .detail-poster { box-shadow: 0 18px 46px rgba(0,0,0,0.75), 0 0 0 1px var(--dyn-accent-border, rgba(196,162,111,0.35)); }
 
 /* Screensaver */
 .screensaver { position: fixed; inset: 0; z-index: 300; background: #000; overflow: hidden; cursor: pointer; }

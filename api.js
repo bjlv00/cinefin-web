@@ -1,7 +1,7 @@
 (function () {
   const STORE_KEY = 'cinefin_web_state_v1';
   const DEFAULT_FIELDS = 'Overview,Genres,ProductionLocations,CommunityRating,CriticRating,OfficialRating,DateCreated,PremiereDate,PrimaryImageAspectRatio,People,OriginalTitle,MediaSources';
-  const DETAIL_FIELDS = DEFAULT_FIELDS + ',Taglines,Studios,Tags,MediaStreams,RecursiveItemCount,ChildCount,ProviderIds,RemoteTrailers,Chapters';
+  const DETAIL_FIELDS = DEFAULT_FIELDS + ',Taglines,Studios,Tags,MediaStreams,RecursiveItemCount,ChildCount,ProviderIds,RemoteTrailers,Chapters,Trickplay';
 
   const COUNTRY_ES = {
     'united states of america': 'EE. UU.', 'united states': 'EE. UU.', 'usa': 'EE. UU.',
@@ -31,6 +31,8 @@
       subtitleMode: 'smart',
       preferredSubtitleLang: 'spa',
       subtitleSize: 22,
+      subtitleBottomPct: 0,
+      dynamicAccent: false,
       creditsCountdownSeconds: 30,
       defaultSearchSource: 'jellyfin', // 'jellyfin' | 'elementum' | 'both'
       itemTrackPrefs: {},
@@ -264,19 +266,29 @@
       return (r.Items || []).map(x => x.Name).filter(Boolean);
     },
     getCollectionsForItem: (id) => req(`/Users/${state.userId}/Items?` + qs({ IncludeItemTypes: 'BoxSet', Recursive: true, ListItemIds: id, Fields: DEFAULT_FIELDS, Limit: 30 })).then(r => r.Items || []).catch(() => []),
+    getSpecialFeatures: (id) => req(`/Users/${state.userId}/Items/${id}/SpecialFeatures?` + qs({ Fields: DEFAULT_FIELDS })).then(r => Array.isArray(r) ? r : (r?.Items || [])).catch(() => []),
+    searchRemoteSubtitles: (itemId, lang = 'spa') => req(`/Items/${itemId}/RemoteSearch/Subtitles/${encodeURIComponent(lang)}`).then(r => Array.isArray(r) ? r : []).catch(() => []),
+    downloadRemoteSubtitle: (itemId, subtitleId) => req(`/Items/${itemId}/RemoteSubtitles/${encodeURIComponent(subtitleId)}`, { method: 'POST' }),
+    trickplayTileUrl(itemId, width, index, mediaSourceId) {
+      const base = normalizeUrl(state.serverUrl);
+      const tok = encodeURIComponent(state.accessToken);
+      const ms = mediaSourceId ? `&MediaSourceId=${encodeURIComponent(mediaSourceId)}` : '';
+      return `${base}/Videos/${itemId}/Trickplay/${width}/${index}.jpg?api_key=${tok}${ms}`;
+    },
     toggleFav: (id, cur) => req(`/Users/${state.userId}/FavoriteItems/${id}`, { method: cur ? 'DELETE' : 'POST' }),
     togglePlayed: (id, cur) => req(`/Users/${state.userId}/PlayedItems/${id}`, { method: cur ? 'DELETE' : 'POST' }),
     removeFromResume: (id) => req(`/Users/${state.userId}/Items/${id}/UserData`, { method: 'POST', body: JSON.stringify({ PlaybackPositionTicks: 0 }) }),
 
     async getHomeFeed() {
       const uid = state.userId;
-      const [resume, nextUp, latestMovies, latestSeries, collections, pool] = await Promise.all([
+      const [resume, nextUp, latestMovies, latestSeries, collections, pool, playedMovies] = await Promise.all([
         req(`/Users/${uid}/Items/Resume?` + qs({ Limit: 16, Recursive: true, MediaTypes: 'Video', Fields: DEFAULT_FIELDS })).then(r => r.Items || []).catch(() => []),
         req('/Shows/NextUp?' + qs({ UserId: uid, Limit: 12, Fields: DEFAULT_FIELDS })).then(r => r.Items || []).catch(() => []),
         this.getItems({ IncludeItemTypes: 'Movie', SortBy: 'DateCreated,SortName', SortOrder: 'Descending', Limit: 40 }).then(r => r.Items || []).catch(() => []),
         req(`/Users/${uid}/Items/Latest?` + qs({ IncludeItemTypes: 'Series', Limit: 16, Fields: DEFAULT_FIELDS })).catch(() => []),
         this.getItems({ IncludeItemTypes: 'BoxSet', SortBy: 'Random', Limit: 24 }).then(r => r.Items || []).catch(() => []),
-        this.getItems({ IncludeItemTypes: 'Movie', SortBy: 'Random', Limit: 320 }).then(r => r.Items || []).catch(() => [])
+        this.getItems({ IncludeItemTypes: 'Movie', SortBy: 'Random', Limit: 320 }).then(r => r.Items || []).catch(() => []),
+        this.getItems({ IncludeItemTypes: 'Movie', Filters: 'IsPlayed', SortBy: 'DatePlayed', SortOrder: 'Descending', Limit: 80 }).then(r => r.Items || []).catch(() => [])
       ]);
 
       const discovery = [...new Map([...pool, ...latestMovies].map(m => [m.Id, m])).values()];
@@ -297,6 +309,27 @@
 
       const hiddenGems = discovery.filter(m => !m.UserData?.Played && (m.CommunityRating || 0) >= 7.7)
         .sort((a, b) => (b.CommunityRating || 0) - (a.CommunityRating || 0)).slice(0, 16);
+
+      // Personalized daily picks based on actual watch history (genres, decades, directors)
+      const gW = {}, dW = {}, dirW = {};
+      playedMovies.forEach(pm => {
+        (pm.Genres || []).forEach(g => { gW[g] = (gW[g] || 0) + 1; });
+        if (pm.ProductionYear) { const dec = Math.floor(pm.ProductionYear / 10) * 10; dW[dec] = (dW[dec] || 0) + 1; }
+        (pm.People || []).forEach(p => { if (p.Type === 'Director' && p.Id) dirW[p.Id] = (dirW[p.Id] || 0) + 2; });
+      });
+      const unwatched = discovery.filter(m => !m.UserData?.Played);
+      const recommendedItems = playedMovies.length >= 2
+        ? unwatched.map(m => {
+            let sc = 0;
+            (m.Genres || []).forEach(g => { sc += (gW[g] || 0) * 1.4; });
+            if (m.ProductionYear) sc += (dW[Math.floor(m.ProductionYear / 10) * 10] || 0) * 0.9;
+            (m.People || []).forEach(p => { if (p.Type === 'Director' && p.Id) sc += (dirW[p.Id] || 0) * 3.0; });
+            sc += (m.CommunityRating || 0) * 0.45;
+            const idSum = [...(m.Id || '')].reduce((acc, c) => acc + c.charCodeAt(0), 0);
+            sc += seededRand(daySeed + idSum * 7) * 3.2;
+            return { m, sc };
+          }).sort((a, b) => b.sc - a.sc).slice(0, 16).map(x => x.m)
+        : [];
 
       const mmdd = `-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
       const anniversaries = discovery.filter(m => (m.PremiereDate || '').includes(mmdd)).slice(0, 14);
@@ -355,7 +388,7 @@
         return [c, items];
       }))).filter(([, items]) => items.length > 0);
 
-      return { heroItems: heroPool.length ? heroPool : latestMovies.slice(0,5), resume, nextUp, watchlistItems, hiddenGems, anniversaries, seasonalTitle, seasonalItems, awardsTitle, awardsEyebrow, awardsItems, fest, festItems, collections, latestMovies: latestMovies.slice(0,20), colRows, latestSeries };
+      return { heroItems: heroPool.length ? heroPool : latestMovies.slice(0,5), resume, nextUp, watchlistItems, recommendedItems, hiddenGems, anniversaries, seasonalTitle, seasonalItems, awardsTitle, awardsEyebrow, awardsItems, fest, festItems, collections, latestMovies: latestMovies.slice(0,20), colRows, latestSeries };
     },
 
     async getPlaybackPlan(itemId, startTicks = 0, forceTranscode = false, mediaSourceId = null, audioStreamIndex = null) {
