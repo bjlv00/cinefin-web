@@ -305,6 +305,10 @@
       case 'person': renderPerson(view, route.id, route.personName); break;
       case 'history': renderHistory(view); break;
       case 'summary': renderSummary(view); break;
+      case 'sixdegrees': renderSixDegrees(view); break;
+      case 'atlas': renderAtlas(view); break;
+      case 'dna': renderDna(view); break;
+      case 'historytimeline': renderFilmHistory(view); break;
       case 'elementum': renderElementum(view); break;
       case 'settings': renderSettings(view); break;
       default: renderHome(view);
@@ -560,6 +564,15 @@
           ${d.nextUp.length ? sectionHtml(t.nextUp, 'SERIES', d.nextUp.map(i => landCard(i)).join('')) : ''}
           ${d.collections.length ? sectionHtml(t.collections, API.state.lang==='en'?'SELECTION':'SELECCIÓN', d.collections.map(posterCard).join(''), `<button class="btn ghost" data-nav="collections">${esc(t.seeAll)}</button>`) : ''}
           ${d.latestMovies.length ? sectionHtml(t.latestMovies, t.latestMoviesEye, d.latestMovies.map(posterCard).join(''), `<button class="btn ghost" data-nav="catalog">${esc(t.exploreCatalog)}</button>`) : ''}
+          <section class="section">
+            <div class="section-head"><div><div class="eyebrow">${API.state.lang==='en'?'CINEPHILE EXPLORER':'EXPLORADOR CINÉFILO'}</div><h2>${API.state.lang==='en'?'Discover your library':'Descubre tu filmoteca'}</h2></div></div>
+            <div class="insights-hub">
+              <button class="insight-tile" data-nav="sixdegrees"><div class="eyebrow">01 · GRAFO</div><strong>${API.state.lang==='en'?'Six degrees of cinema':'Seis grados de cine'}</strong><span>${API.state.lang==='en'?'Find the shortest chain between any two films':'Encuentra la cadena más corta entre dos películas'}</span></button>
+              <button class="insight-tile" data-nav="atlas"><div class="eyebrow">02 · GEOGRAFÍA</div><strong>${API.state.lang==='en'?'Cinema Atlas & Passport':'Atlas y Pasaporte cinéfilo'}</strong><span>${API.state.lang==='en'?'Interactive world map of your library':'Mapa nocturno por país y países por visitar'}</span></button>
+              <button class="insight-tile" data-nav="dna"><div class="eyebrow">03 · PERFIL</div><strong>${API.state.lang==='en'?'Your Cinephile DNA':'Tu ADN cinéfilo'}</strong><span>${API.state.lang==='en'?'Habits, classic ratio and blind spots':'Hábitos, décadas y directores pendientes'}</span></button>
+              <button class="insight-tile" data-nav="historytimeline"><div class="eyebrow">04 · MUSEO</div><strong>${API.state.lang==='en'?'History of cinema':'Historia del cine'}</strong><span>${API.state.lang==='en'?'Horizontal timeline from 1895 to today':'Recorrido por corrientes de 1895 a hoy'}</span></button>
+            </div>
+          </section>
           ${d.colRows.map(([c, items]) => sectionHtml(c.Name, t.featuredColEye, items.map(posterCard).join(''), `<button class="btn ghost" data-open-item="${esc(c.Id)}" data-type="BoxSet">${esc(t.viewCol)}</button>`)).join('')}
           ${d.latestSeries.length ? sectionHtml(t.latestSeries, 'SERIES', d.latestSeries.map(posterCard).join('')) : ''}`;
 
@@ -1342,6 +1355,316 @@
     document.getElementById('go-sum').onclick = () => go('summary');
   }
 
+  // ---- #1 Six Degrees of Cinema (BFS over local library movie-person graph) ----
+  async function renderSixDegrees(view) {
+    const en = API.state.lang === 'en';
+    view.innerHTML = `<div class="page-pad"><div class="eyebrow">${en ? 'LOADING LIBRARY…' : 'INDEXANDO FILMOTECA…'}</div><h1>${en ? 'Six degrees of cinema' : 'Seis grados de cine'}</h1></div>`;
+    const movies = await API.getLibraryMoviesForInsights().catch(() => []);
+    const movieById = new Map(movies.map(m => [m.Id, m]));
+    const personMeta = new Map();
+    const adj = new Map();
+    const addEdge = (a, b) => {
+      if (!adj.has(a)) adj.set(a, []);
+      adj.get(a).push(b);
+    };
+    movies.forEach(m => {
+      const mKey = 'm:' + m.Id;
+      (m.People || []).slice(0, 14).forEach(p => {
+        if (!p.Id || !p.Name) return;
+        const pKey = 'p:' + p.Id;
+        if (!personMeta.has(p.Id)) personMeta.set(p.Id, p);
+        addEdge(mKey, pKey);
+        addEdge(pKey, mKey);
+      });
+    });
+
+    const bfs = (startId, endId) => {
+      if (!startId || !endId || startId === endId) return startId === endId ? ['m:' + startId] : null;
+      const start = 'm:' + startId, goal = 'm:' + endId;
+      const prev = new Map([[start, null]]);
+      const q = [start];
+      let head = 0;
+      while (head < q.length && head < 40000) {
+        const cur = q[head++];
+        const neighbors = adj.get(cur) || [];
+        for (const nxt of neighbors) {
+          if (prev.has(nxt)) continue;
+          prev.set(nxt, cur);
+          if (nxt === goal) {
+            const path = [];
+            for (let n = goal; n !== null; n = prev.get(n)) path.push(n);
+            return path.reverse();
+          }
+          q.push(nxt);
+        }
+      }
+      return null;
+    };
+
+    let selA = movies[0]?.Id || '', selB = movies[Math.min(1, movies.length - 1)]?.Id || '';
+    const pickRandomPair = () => {
+      if (movies.length < 2) return;
+      const i = Math.floor(Math.random() * movies.length);
+      let j = Math.floor(Math.random() * movies.length);
+      if (j === i) j = (i + 1) % movies.length;
+      selA = movies[i].Id; selB = movies[j].Id;
+    };
+    pickRandomPair();
+
+    const paint = () => {
+      const path = (selA && selB) ? bfs(selA, selB) : null;
+      const degrees = path ? Math.floor((path.length - 1) / 2) : null;
+      const optionsHtml = (chosen) => movies.slice(0, 600).map(m => `<option value="${esc(m.Id)}" ${m.Id === chosen ? 'selected' : ''}>${esc(m.Name)}${m.ProductionYear ? ` (${m.ProductionYear})` : ''}</option>`).join('');
+      const chainHtml = path
+        ? `<div class="eyebrow" style="color:var(--accent-focus);margin-bottom:6px">${degrees} ${degrees === 1 ? (en ? 'DEGREE' : 'GRADO') : (en ? 'DEGREES OF SEPARATION' : 'GRADOS DE SEPARACIÓN')}</div>
+           <div class="deg-chain">${path.map((node, idx) => {
+             const isMovie = node.startsWith('m:');
+             const id = node.slice(2);
+             let html = '';
+             if (isMovie) {
+               const m = movieById.get(id);
+               const img = m ? API.primaryImg(m, 260) : '';
+               html = `<div class="deg-node" data-open-item="${esc(id)}" data-type="Movie">${img ? `<img src="${esc(img)}">` : ''}<div class="deg-name">${esc(m?.Name || id)}</div><div class="deg-sub">${esc(m?.ProductionYear || '')}</div></div>`;
+             } else {
+               const p = personMeta.get(id);
+               const img = p ? API.personImg(p.Id, p.PrimaryImageTag) : '';
+               html = `<div class="deg-node person" data-open-person="${esc(id)}" data-person-name="${esc(p?.Name || '')}">${img ? `<img src="${esc(img)}">` : '<div style="font-size:28px;margin:20px 0">●</div>'}<div class="deg-name">${esc(p?.Name || id)}</div><div class="deg-sub">${esc(p?.Type === 'Director' ? (en ? 'Director' : 'Dirección') : (en ? 'Cast / Crew' : 'Intérprete / Eq.'))}</div></div>`;
+             }
+             return (idx > 0 ? `<div class="deg-arrow">→</div>` : '') + html;
+           }).join('')}</div>`
+        : `<div class="card-panel" style="color:var(--text-sec)">${en ? 'No direct connection found between these two titles inside your library.' : 'No se encontró conexión directa entre estos dos títulos dentro de tu biblioteca.'}</div>`;
+
+      view.innerHTML = `<div class="page-pad" style="display:flex;flex-direction:column;gap:18px">
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+          <button class="btn" id="sd-back">← ${esc(T().back)}</button>
+          <button class="btn" id="sd-home">⌂ ${en ? 'Home' : 'Inicio'}</button>
+        </div>
+        <div><div class="eyebrow">${en ? 'LOCAL FILM GRAPH' : 'GRAFO DE TU FILMOTECA'} · ${movies.length} ${en ? 'FILMS' : 'PELÍCULAS'}</div><h1 style="margin:4px 0 0">${en ? 'Six degrees of cinema' : 'Seis grados de cine'}</h1></div>
+        <div class="card-panel" style="display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end">
+          <div class="field" style="flex:1;min-width:220px"><label>${en ? 'Origin film (A)' : 'Película A'}</label><select id="sd-a" class="input">${optionsHtml(selA)}</select></div>
+          <div class="field" style="flex:1;min-width:220px"><label>${en ? 'Target film (B)' : 'Película B'}</label><select id="sd-b" class="input">${optionsHtml(selB)}</select></div>
+          <button class="btn primary" id="sd-rand">🎲 ${en ? 'Random pair' : 'Al azar'}</button>
+        </div>
+        ${chainHtml}
+      </div>`;
+      bindNav(view);
+      document.getElementById('sd-back').onclick = goBack;
+      document.getElementById('sd-home').onclick = goHome;
+      document.getElementById('sd-a').onchange = (e) => { selA = e.target.value; paint(); };
+      document.getElementById('sd-b').onchange = (e) => { selB = e.target.value; paint(); };
+      document.getElementById('sd-rand').onclick = () => { pickRandomPair(); paint(); };
+    };
+    paint();
+  }
+
+  // ---- #2 Atlas & Cinephile Passport ----
+  const COUNTRY_COORDS = {
+    'EE. UU.': [39, -98], 'Canadá': [56, -106], 'México': [23, -102], 'Argentina': [-38, -63], 'Brasil': [-14, -51],
+    'Chile': [-33, -70], 'Colombia': [4, -74], 'Cuba': [21, -78], 'Perú': [-9, -75], 'Uruguay': [-33, -56],
+    'España': [40, -3.7], 'Portugal': [39.5, -8], 'Francia': [46.5, 2.2], 'Reino Unido': [54, -2], 'Irlanda': [53, -8],
+    'Italia': [42.8, 12.8], 'Alemania': [51, 10], 'RFA': [50.5, 8.5], 'RDA': [52, 13], 'Austria': [47.5, 14.5],
+    'Suiza': [46.8, 8.2], 'Bélgica': [50.8, 4.5], 'Países Bajos': [52.2, 5.3], 'Dinamarca': [56, 10],
+    'Suecia': [62, 15], 'Noruega': [62, 10], 'Finlandia': [64, 26], 'Islandia': [65, -18],
+    'Polonia': [52, 19], 'Checoslovaquia': [49.8, 15.5], 'Chequia': [49.8, 15.5], 'Hungría': [47, 19.5],
+    'Rumanía': [46, 25], 'Grecia': [39, 22], 'URSS': [58, 52], 'Rusia': [60, 88], 'Turquía': [39, 35],
+    'Irán': [32, 53], 'Israel': [31.5, 34.8], 'Egipto': [26, 30], 'Marruecos': [32, -6], 'Sudáfrica': [-29, 24],
+    'India': [21, 78], 'China': [35, 104], 'Hong Kong': [22.3, 114.2], 'Taiwán': [23.7, 121],
+    'Japón': [36.2, 138.2], 'Corea del Sur': [36, 128], 'Tailandia': [15, 101], 'Vietnam': [16, 106],
+    'Australia': [-25, 134], 'Nueva Zelanda': [-41, 174]
+  };
+  async function renderAtlas(view) {
+    const en = API.state.lang === 'en';
+    view.innerHTML = `<div class="page-pad"><div class="eyebrow">${en ? 'LOADING ATLAS…' : 'CARGANDO ATLAS…'}</div><h1>${en ? 'Cinema Atlas' : 'Atlas cinéfilo'}</h1></div>`;
+    const movies = await API.getLibraryMoviesForInsights().catch(() => []);
+    const byCountry = new Map();
+    movies.forEach(m => {
+      const seen = new Set();
+      (m.ProductionLocations || []).forEach(raw => {
+        const c = API.countryEs(raw);
+        if (!c || seen.has(c)) return;
+        seen.add(c);
+        if (!byCountry.has(c)) byCountry.set(c, { name: c, total: 0, watched: 0, items: [] });
+        const row = byCountry.get(c);
+        row.total++; if (m.UserData?.Played) row.watched++;
+        row.items.push(m);
+      });
+    });
+    const countries = [...byCountry.values()].sort((a, b) => b.total - a.total);
+    const visited = countries.filter(c => c.watched > 0).length;
+    let filterMode = 'all', selectedCountry = null;
+
+    const proj = (lat, lon) => [((lon + 180) / 360) * 1000, ((90 - lat) / 180) * 480];
+    const landBlobs = [
+      'M60,95 L230,70 L285,155 L245,235 L165,220 L110,175 Z', // North America
+      'M220,255 L295,245 L330,320 L275,425 L235,410 L215,315 Z', // South America
+      'M435,95 L545,80 L555,165 L495,180 L440,165 Z', // Europe
+      'M440,195 L555,190 L595,285 L545,390 L470,350 L435,260 Z', // Africa
+      'M565,80 L845,85 L895,175 L795,265 L665,255 L575,185 Z', // Asia
+      'M780,305 L895,300 L915,380 L815,395 Z' // Oceania
+    ];
+
+    const paint = () => {
+      const list = filterMode === 'visited' ? countries.filter(c => c.watched > 0)
+        : filterMode === 'pending' ? countries.filter(c => c.watched === 0)
+        : countries;
+      const selObj = selectedCountry ? byCountry.get(selectedCountry) : null;
+      const pinsHtml = countries.filter(c => COUNTRY_COORDS[c.name]).map(c => {
+        const [x, y] = proj(COUNTRY_COORDS[c.name][0], COUNTRY_COORDS[c.name][1]);
+        const r = Math.min(20, Math.max(5, 4 + Math.sqrt(c.total) * 2.1));
+        const fill = c.watched > 0 ? '#DEC08F' : 'rgba(196,162,111,0.38)';
+        const stroke = selectedCountry === c.name ? '#FFF5DC' : '#060608';
+        return `<g class="atlas-pin" data-country="${esc(c.name)}"><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(1)}" fill="${fill}" fill-opacity="0.88" stroke="${stroke}" stroke-width="${selectedCountry===c.name?2.5:1.2}"><title>${esc(c.name)}: ${c.watched}/${c.total}</title></circle></g>`;
+      }).join('');
+
+      view.innerHTML = `<div class="page-pad" style="display:flex;flex-direction:column;gap:16px">
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+          <button class="btn" id="at-back">← ${esc(T().back)}</button>
+          <button class="btn" id="at-home">⌂ ${en ? 'Home' : 'Inicio'}</button>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:12px">
+          <div><div class="eyebrow">${en ? 'CINEPHILE PASSPORT' : 'PASAPORTE CINÉFILO'}</div><h1 style="margin:4px 0 0">${en ? 'Cinema Atlas' : 'Atlas cinéfilo'}</h1></div>
+          <div class="rating-pill fa" style="font-size:14px;padding:8px 14px">✦ ${visited} / ${countries.length} ${en ? 'countries visited' : 'países visitados'} (${countries.length - visited} ${en ? 'pending' : 'pendientes'})</div>
+        </div>
+        <div class="atlas-wrap">
+          <svg class="atlas-svg" viewBox="0 0 1000 480" xmlns="http://www.w3.org/2000/svg">
+            ${[120,240,360].map(y => `<line x1="0" y1="${y}" x2="1000" y2="${y}" stroke="rgba(196,162,111,0.08)" stroke-dasharray="4 6"/>`).join('')}
+            ${landBlobs.map(d => `<path d="${d}" fill="#14161D" stroke="rgba(196,162,111,0.22)" stroke-width="1"/>`).join('')}
+            ${pinsHtml}
+          </svg>
+        </div>
+        <div class="chips wrap">
+          <button class="chip ${filterMode==='all'?'active':''}" data-atf="all">${en?'All':'Todos'} (${countries.length})</button>
+          <button class="chip ${filterMode==='visited'?'active':''}" data-atf="visited">${en?'Visited':'Visitados'} (${visited})</button>
+          <button class="chip ${filterMode==='pending'?'active':''}" data-atf="pending">${en?'Unvisited':'Sin visitar'} (${countries.length - visited})</button>
+        </div>
+        <div class="atlas-country-grid">
+          ${list.map(c => `<div class="atlas-card ${selectedCountry===c.name?'active':''} ${c.watched===0?'unvisited':''}" data-country="${esc(c.name)}">
+            <div style="display:flex;justify-content:space-between;align-items:center"><strong>${esc(c.name)}</strong><span style="font-size:11px;color:var(--accent)">${c.watched}/${c.total}</span></div>
+            <div class="dna-bar-track"><div class="dna-bar-fill" style="width:${Math.round((c.watched/c.total)*100)}%"></div></div>
+          </div>`).join('')}
+        </div>
+        ${selObj ? `<div style="margin-top:6px"><div class="eyebrow">${esc(selObj.name.toUpperCase())} · ${selObj.watched}/${selObj.total} ${en?'WATCHED':'VISTAS'}</div><div class="grid" style="padding:12px 0 0">${selObj.items.sort((a,b)=>(b.CommunityRating||0)-(a.CommunityRating||0)).map(posterCard).join('')}</div></div>` : ''}
+      </div>`;
+      bindNav(view);
+      document.getElementById('at-back').onclick = goBack;
+      document.getElementById('at-home').onclick = goHome;
+      view.querySelectorAll('[data-atf]').forEach(b => b.onclick = () => { filterMode = b.dataset.atf; paint(); });
+      view.querySelectorAll('[data-country]').forEach(el => el.onclick = () => { selectedCountry = el.dataset.country; paint(); });
+    };
+    paint();
+  }
+
+  // ---- #3 Your Cinephile DNA & Blind Spots ("Deudas pendientes") ----
+  async function renderDna(view) {
+    const en = API.state.lang === 'en';
+    view.innerHTML = `<div class="page-pad"><div class="eyebrow">${en ? 'ANALYZING HISTORY…' : 'ANALIZANDO TU HISTORIAL…'}</div><h1>${en ? 'Your Cinephile DNA' : 'Tu ADN cinéfilo'}</h1></div>`;
+    const movies = await API.getLibraryMoviesForInsights().catch(() => []);
+    const played = movies.filter(m => m.UserData?.Played);
+    const totalHours = Math.round(played.reduce((a, m) => a + (m.RunTimeTicks || 0), 0) / 36000000000);
+    const rated = played.filter(m => m.CommunityRating);
+    const avgRating = rated.length ? (rated.reduce((a, m) => a + m.CommunityRating, 0) / rated.length).toFixed(2) : '—';
+    const avgMins = played.length ? Math.round(played.reduce((a, m) => a + (m.RunTimeTicks || 0), 0) / 600000000 / played.length) : 0;
+    const classicCount = played.filter(m => (m.ProductionYear || 9999) <= 1980).length;
+    const classicPct = played.length ? Math.round((classicCount / played.length) * 100) : 0;
+
+    const decMap = new Map(), dirPlayed = new Map(), actPlayed = new Map(), dirLibrary = new Map();
+    movies.forEach(m => {
+      (m.People || []).forEach(p => {
+        if (p.Type === 'Director' && p.Id) {
+          if (!dirLibrary.has(p.Id)) dirLibrary.set(p.Id, { id: p.Id, name: p.Name, total: 0, watched: 0 });
+          const d = dirLibrary.get(p.Id); d.total++; if (m.UserData?.Played) d.watched++;
+        }
+      });
+    });
+    played.forEach(m => {
+      if (m.ProductionYear) { const d = `${Math.floor(m.ProductionYear / 10) * 10}s`; decMap.set(d, (decMap.get(d) || 0) + 1); }
+      (m.People || []).forEach(p => {
+        if (!p.Id) return;
+        if (p.Type === 'Director') {
+          if (!dirPlayed.has(p.Id)) dirPlayed.set(p.Id, { id: p.Id, name: p.Name, count: 0 });
+          dirPlayed.get(p.Id).count++;
+        } else if (p.Type === 'Actor') {
+          if (!actPlayed.has(p.Id)) actPlayed.set(p.Id, { id: p.Id, name: p.Name, count: 0 });
+          actPlayed.get(p.Id).count++;
+        }
+      });
+    });
+    const topDecades = [...decMap.entries()].sort((a, b) => b[1] - a[1]).slice(0, 7);
+    const maxDec = Math.max(1, ...topDecades.map(x => x[1]));
+    const topDir = [...dirPlayed.values()].sort((a, b) => b.count - a.count)[0];
+    const topActor = [...actPlayed.values()].sort((a, b) => b.count - a.count)[0];
+    const blindSpots = [...dirLibrary.values()].filter(d => d.total >= 4 && d.watched === 0).sort((a, b) => b.total - a.total).slice(0, 14);
+
+    view.innerHTML = `<div class="page-pad" style="display:flex;flex-direction:column;gap:18px">
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <button class="btn" id="dna-back">← ${esc(T().back)}</button>
+        <button class="btn" id="dna-home">⌂ ${en ? 'Home' : 'Inicio'}</button>
+        <button class="btn" data-nav="summary">${en ? 'Year summary' : 'Resumen del año'}</button>
+      </div>
+      <div><div class="eyebrow">${played.length} / ${movies.length} ${en ? 'FILMS WATCHED' : 'PELÍCULAS VISTAS'}</div><h1 style="margin:4px 0 0">${en ? 'Your Cinephile DNA' : 'Tu ADN cinéfilo'}</h1></div>
+      <div class="dna-grid">
+        <div class="dna-stat"><div class="eyebrow">${en ? 'HOURS WATCHED' : 'HORAS VISTAS'}</div><div class="val">${totalHours}h</div><div style="font-size:12px;color:var(--text-sec)">${en ? 'Avg runtime' : 'Duración media'}: ${avgMins} min</div></div>
+        <div class="dna-stat"><div class="eyebrow">${en ? 'AVG RATING' : 'NOTA MEDIA'}</div><div class="val">★ ${avgRating}</div><div style="font-size:12px;color:var(--text-sec)">${en ? 'Classics (≤1980)' : 'Clásicos (≤1980)'}: ${classicPct}%</div></div>
+        <div class="dna-stat" ${topDir ? `data-open-person="${esc(topDir.id)}" data-person-name="${esc(topDir.name)}" style="cursor:pointer"` : ''}><div class="eyebrow">${en ? 'MOST WATCHED DIRECTOR' : 'DIRECTOR MÁS VISTO'}</div><div class="val" style="font-size:20px">${esc(topDir?.name || '—')}</div><div style="font-size:12px;color:var(--text-sec)">${topDir ? `${topDir.count} ${en?'films':'películas'}` : ''}</div></div>
+        <div class="dna-stat" ${topActor ? `data-open-person="${esc(topActor.id)}" data-person-name="${esc(topActor.name)}" style="cursor:pointer"` : ''}><div class="eyebrow">${en ? 'MOST SEEN ACTOR' : 'INTÉRPRETE MÁS VISTO'}</div><div class="val" style="font-size:20px">${esc(topActor?.name || '—')}</div><div style="font-size:12px;color:var(--text-sec)">${topActor ? `${topActor.count} ${en?'appearances':'apariciones'}` : ''}</div></div>
+      </div>
+      <div class="card-panel" style="display:flex;flex-direction:column;gap:10px">
+        <div class="eyebrow">${en ? 'FAVORITE DECADES' : 'DÉCADAS FAVORITAS'}</div>
+        ${topDecades.map(([dec, cnt]) => `<div class="dna-bar-row"><span style="width:52px;font-weight:600">${esc(dec)}</span><div class="dna-bar-track"><div class="dna-bar-fill" style="width:${Math.round((cnt/maxDec)*100)}%"></div></div><span style="width:34px;text-align:right;color:var(--accent)">${cnt}</span></div>`).join('') || `<div style="color:var(--text-sec)">${en?'No watched movies yet':'Aún sin películas vistas'}</div>`}
+      </div>
+      <div class="card-panel" style="display:flex;flex-direction:column;gap:10px">
+        <div class="eyebrow">${en ? 'BLIND SPOTS · 4+ FILMS, 0 WATCHED' : 'DEUDAS PENDIENTES · 4+ PELÍCULAS, 0 VISTAS'}</div>
+        <div class="chips wrap">${blindSpots.length ? blindSpots.map(d => `<button class="chip" data-open-person="${esc(d.id)}" data-person-name="${esc(d.name)}">${esc(d.name)} <span style="color:var(--accent)">(${d.total})</span></button>`).join('') : `<span style="color:var(--text-sec)">${en ? 'Impressive! No big blind spots found.' : '¡Impresionante! No tienes grandes directores sin estrenar.'}</span>`}</div>
+      </div>
+    </div>`;
+    bindNav(view);
+    document.getElementById('dna-back').onclick = goBack;
+    document.getElementById('dna-home').onclick = goHome;
+  }
+
+  // ---- #5 History of Cinema Timeline (1895 -> today) ----
+  async function renderFilmHistory(view) {
+    const en = API.state.lang === 'en';
+    view.innerHTML = `<div class="page-pad"><div class="eyebrow">${en ? 'BUILDING TIMELINE…' : 'PREPARANDO LÍNEA TEMPORAL…'}</div><h1>${en ? 'History of cinema' : 'Historia del cine'}</h1></div>`;
+    const movies = await API.getLibraryMoviesForInsights().catch(() => []);
+    const eras = [
+      { yrs: '1895–1929', min: 1895, max: 1929, t: en ? 'Origins & Silent Era' : 'Orígenes y Cine Mudo', sub: en ? 'Pure visual grammar before sound' : 'La gramática pura de la imagen antes del sonoro' },
+      { yrs: '1930–1949', min: 1930, max: 1949, t: en ? 'Golden Age & Classics' : 'Época Dorada y Clásico', sub: en ? 'Studio system, noir and poetic realism' : 'Grandes estudios, cine negro y realismo poético' },
+      { yrs: '1950–1959', min: 1950, max: 1959, t: en ? 'Neorealism & Modernity' : 'Neorrealismo y Modernidad', sub: en ? 'Out on the streets, new masters emerge' : 'La cámara sale a la calle y nacen nuevos autores' },
+      { yrs: '1960–1969', min: 1960, max: 1969, t: en ? 'Nouvelle Vague & New Waves' : 'Nouvelle Vague y Nuevos Cines', sub: en ? 'Rupture, freedom and global revolution' : 'Ruptura formal, frescura y revolución global' },
+      { yrs: '1970–1979', min: 1970, max: 1979, t: en ? 'New Hollywood & Auteurs' : 'Nuevo Hollywood y Autoría', sub: en ? 'Personal epics and dark masterpieces' : 'Obras personales, crudeza y obras maestras' },
+      { yrs: '1980–1999', min: 1980, max: 1999, t: en ? 'End of Century & Global' : 'Fin de Siglo y Cine Global', sub: en ? 'Indie boom, Asia and postmodernism' : 'Auge independiente, cine asiático y posmodernidad' },
+      { yrs: '2000–2099', min: 2000, max: 2099, t: en ? '21st Century' : 'Siglo XXI y Contemporáneo', sub: en ? 'Digital cinema and new voices' : 'Era digital, festivales y nuevas miradas' }
+    ];
+    view.innerHTML = `<div class="page-pad" style="display:flex;flex-direction:column;gap:12px">
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <button class="btn" id="fh-back">← ${esc(T().back)}</button>
+        <button class="btn" id="fh-home">⌂ ${en ? 'Home' : 'Inicio'}</button>
+      </div>
+      <div><div class="eyebrow">1895 → ${new Date().getFullYear()}</div><h1 style="margin:4px 0 0">${en ? 'History of cinema' : 'Historia del cine'}</h1></div>
+    </div>
+    <div class="timeline-scroll">${eras.map(e => {
+      const list = movies.filter(m => (m.ProductionYear || 0) >= e.min && (m.ProductionYear || 0) <= e.max);
+      const watched = list.filter(m => m.UserData?.Played).length;
+      const top = [...list].sort((a, b) => (b.CommunityRating || 0) - (a.CommunityRating || 0)).slice(0, 6);
+      const pct = list.length ? Math.round((watched / list.length) * 100) : 0;
+      return `<div class="era-panel">
+        <div class="era-years">${esc(e.yrs)}</div>
+        <h3 style="margin:0">${esc(e.t)}</h3>
+        <div style="font-size:12px;color:var(--text-sec)">${esc(e.sub)}</div>
+        <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--accent)"><span>${watched}/${list.length} ${en?'watched':'vistas'}</span><span>${pct}%</span></div>
+        <div class="dna-bar-track"><div class="dna-bar-fill" style="width:${pct}%"></div></div>
+        <div class="era-posters">${top.map(m => {
+          const img = API.primaryImg(m, 220);
+          return `<div class="era-poster" data-open-item="${esc(m.Id)}" data-type="Movie">${img ? `<img loading="lazy" src="${esc(img)}">` : ''}<div class="cap">${esc(m.Name)}</div></div>`;
+        }).join('')}</div>
+      </div>`;
+    }).join('')}</div>`;
+    bindNav(view);
+    document.getElementById('fh-back').onclick = goBack;
+    document.getElementById('fh-home').onclick = goHome;
+  }
+
   async function renderSummary(view) {
     const t = T();
     const year = new Date().getFullYear();
@@ -1441,7 +1764,7 @@
       <div class="card-panel">
         <div class="eyebrow">${esc(t.licenseSection)}</div>
         <div>GNU General Public License v3.0 (GPL-3.0)</div>
-        <div style="font-size:13px;color:var(--text-sec)">Cinefin Web v1.8.0 · Código fuente: <a href="https://github.com/bjlv00/cinefin-web" target="_blank" rel="noopener">github.com/bjlv00/cinefin-web</a></div>
+        <div style="font-size:13px;color:var(--text-sec)">Cinefin Web v1.9.0 · Código fuente: <a href="https://github.com/bjlv00/cinefin-web" target="_blank" rel="noopener">github.com/bjlv00/cinefin-web</a></div>
         <div style="font-size:12px;color:var(--text-muted)">Incluye hls.js (Apache 2.0). Cliente independiente no afiliado con Jellyfin.</div>
       </div>
 
@@ -1480,7 +1803,7 @@
     </div>`;
 
     view.querySelectorAll('[data-lang]').forEach(b => b.onclick = () => { API.updateSettings({ lang: b.dataset.lang }); render(); });
-    view.querySelectorAll('[data-sw]').forEach(b => b.onclick = () => { lastCatalogState = null; lastSearchState = { query: '', source: null, key: '', html: '', elPool: [] }; API.switchProfile(st.profiles[Number(b.dataset.sw)]); goHome(); });
+    view.querySelectorAll('[data-sw]').forEach(b => b.onclick = () => { API.clearInsightsCache(); lastCatalogState = null; lastSearchState = { query: '', source: null, key: '', html: '', elPool: [] }; API.switchProfile(st.profiles[Number(b.dataset.sw)]); goHome(); });
     view.querySelectorAll('[data-dp]').forEach(b => b.onclick = () => { API.updateSettings({ preferDirectPlay: b.dataset.dp === '1' }); renderSettings(view); });
     view.querySelectorAll('[data-br]').forEach(b => b.onclick = () => { API.updateSettings({ maxBitrateMbps: Number(b.dataset.br) }); renderSettings(view); });
     view.querySelectorAll('[data-cc]').forEach(b => b.onclick = () => { API.updateSettings({ creditsCountdownSeconds: Number(b.dataset.cc) }); renderSettings(view); });
@@ -1640,6 +1963,23 @@
       ...(item.People || []).filter(p => p.Type === 'Director').slice(0, 1).map(p => ({ id: p.Id, name: p.Name, tag: p.PrimaryImageTag, role: 'Dir.' })),
       ...(item.People || []).filter(p => p.Type === 'Actor').slice(0, 5).map(p => ({ id: p.Id, name: p.Name, tag: p.PrimaryImageTag, role: p.Role || '' }))
     ];
+    // Preload watched movies in background for #6 "Seen in" chips on pause card
+    let seenByPerson = new Map();
+    API.getLibraryMoviesForInsights().then(lib => {
+      const map = new Map();
+      const targetIds = new Set(pauseCast.map(p => p.id).filter(Boolean));
+      lib.forEach(m => {
+        if (!m.UserData?.Played || m.Id === item.Id) return;
+        (m.People || []).forEach(p => {
+          if (p.Id && targetIds.has(p.Id)) {
+            if (!map.has(p.Id)) map.set(p.Id, []);
+            const arr = map.get(p.Id);
+            if (arr.length < 2) arr.push({ id: m.Id, name: m.Name, year: m.ProductionYear });
+          }
+        });
+      });
+      seenByPerson = map;
+    }).catch(() => {});
 
     // Prefetch next episode if playing a series episode (#7)
     if (item.SeriesId) {
@@ -2049,7 +2389,8 @@
       const remM = Math.max(1, Math.floor((dur - cur) / 60));
       const castHtml = pauseCast.length ? `<div class="pause-cast-row">${pauseCast.map(p => {
         const img = API.personImg(p.id, p.tag);
-        return `<div class="pause-cast-item" data-pause-person="${esc(p.id)}" data-pause-name="${esc(p.name)}">${img ? `<img src="${esc(img)}">` : '<span class="pause-cast-ph">●</span>'}<span class="pause-cast-name">${esc(p.name)}</span></div>`;
+        const alsoSeen = (seenByPerson.get(p.id) || [])[0];
+        return `<div class="pause-cast-item" data-pause-person="${esc(p.id)}" data-pause-name="${esc(p.name)}">${img ? `<img src="${esc(img)}">` : '<span class="pause-cast-ph">●</span>'}<span class="pause-cast-name">${esc(p.name)}</span>${alsoSeen ? `<span class="pause-seen-chip" title="${esc(alsoSeen.name)}">${esc(API.state.lang==='en'?'Also: ':'También: ')}${esc(alsoSeen.name)}${alsoSeen.year ? ` (${alsoSeen.year})` : ''}</span>` : ''}</div>`;
       }).join('')}</div>` : '';
       const slot = document.getElementById('pl-pause-slot');
       slot.innerHTML = hudVis ? `<div class="player-pause-card">

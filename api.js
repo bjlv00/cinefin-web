@@ -442,6 +442,25 @@
     reportProgress: (itemId, plan, ticks, paused) => req('/Sessions/Playing/Progress', { method: 'POST', body: JSON.stringify({ ItemId: itemId, MediaSourceId: plan.source.Id, PlaySessionId: plan.playSessionId, PositionTicks: ticks, IsPaused: paused }) }).catch(() => {}),
     reportStopped: (itemId, plan, ticks) => req('/Sessions/Playing/Stopped', { method: 'POST', body: JSON.stringify({ ItemId: itemId, MediaSourceId: plan.source.Id, PlaySessionId: plan.playSessionId, PositionTicks: ticks }) }).catch(() => {}),
 
+    // Cached full movie library for cinephile insights (Six Degrees, Atlas, DNA, Film History, Pause "Seen In")
+    _insightsCache: null,
+    _insightsKey: '',
+    clearInsightsCache() { this._insightsCache = null; this._insightsKey = ''; },
+    async getLibraryMoviesForInsights() {
+      const key = `${state.serverUrl}|${state.userId}`;
+      if (this._insightsCache && this._insightsKey === key) return this._insightsCache;
+      const res = await this.getItems({
+        IncludeItemTypes: 'Movie',
+        SortBy: 'ProductionYear,SortName',
+        SortOrder: 'Ascending',
+        Limit: 1200
+      });
+      const items = res.Items || [];
+      this._insightsCache = items;
+      this._insightsKey = key;
+      return items;
+    },
+
     // Local Home cache for instant startup
     loadHomeCache() {
       try {
